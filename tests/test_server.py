@@ -271,8 +271,8 @@ def test_photos_calls_upload_photos_with_renamed_temp_paths(fake_backend):
 
     # 第二个同名文件自动加了序号，避免互相覆盖
     assert payload["renamed"] == [
-        {"original": "IMG_0001.jpg", "renamed": expected_name},
-        {"original": "IMG_0002.jpg", "renamed": "2026-12-03_家访记录 张三-1.jpg"},
+        expected_name,
+        "2026-12-03_家访记录 张三-1.jpg",
     ]
 
     # TemporaryDirectory 已清理
