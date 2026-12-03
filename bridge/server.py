@@ -265,7 +265,7 @@ async def upload_photos(
 
     shot_date = (shot_date or "").strip() or _today()
     scene = (scene or "").strip()
-    renamed: list[dict[str, str]] = []
+    renamed: list[str] = []
 
     with tempfile.TemporaryDirectory(prefix="bridge-photos-") as tmp_dir:
         paths: list[str] = []
@@ -282,7 +282,7 @@ async def upload_photos(
 
             target.write_bytes(data)
             paths.append(str(target))
-            renamed.append({"original": original, "renamed": target.name})
+            renamed.append(target.name)
 
         result = await client.upload_photos(project, activity, paths, shot_date, scene)
 
