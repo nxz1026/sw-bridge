@@ -9,7 +9,7 @@ import mimetypes
 import os
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -297,4 +297,44 @@ class SocialWorkClient:
                 "/api/sw/photos/upload-archive",
                 data=data,
                 files={"archive": (path.name, archive, "application/zip")},
+            )
+
+    async def upload_project_file(self, project: str, file_path: str) -> dict:
+        """上传项目级文件；服务端按文件名关键词落到 ``报告/`` 或 ``其他/``。"""
+        path = Path(file_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"文件不存在：{path}")
+
+        filename = path.name
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        with path.open("rb") as source:
+            return await self._request(
+                "POST",
+                "/api/sw/project-files/upload",
+                data={"project": project},
+                files={"file": (filename, source, content_type)},
+            )
+
+    async def upload_activity_file(
+        self,
+        project: str,
+        activity: str,
+        file_path: str,
+        sub: str = "",
+    ) -> dict:
+        """上传活动级文件；``sub`` 为空表示活动根目录。"""
+        path = Path(file_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"文件不存在：{path}")
+
+        filename = path.name
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        project_seg = quote(project, safe="")
+        activity_seg = quote(activity, safe="")
+        with path.open("rb") as source:
+            return await self._request(
+                "POST",
+                f"/api/projects/{project_seg}/activities/{activity_seg}/upload",
+                data={"sub": sub or ""},
+                files={"file": (filename, source, content_type)},
             )
