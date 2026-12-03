@@ -1,0 +1,300 @@
+"""社工工作台（social-worker）HTTP 客户端。
+
+只通过 HTTP 调用 ``/api/sw/*``，不 import 社工代码、不连接其数据库。
+"""
+
+from __future__ import annotations
+
+import mimetypes
+import os
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Sequence
+from urllib.parse import urlsplit
+
+import httpx
+
+from .config import (
+    BridgeConfig,
+    ConfigError,
+    load_config,
+)
+
+PhotoFile = tuple[str, bytes | bytearray, str]
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
+class SwApiError(Exception):
+    """社工 API 返回的业务错误（或网络/解析错误）。"""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        hint: str = "",
+        *,
+        status_code: int | None = None,
+        payload: Any = None,
+    ) -> None:
+        self.code = code
+        self.message = message
+        self.hint = hint
+        self.status_code = status_code
+        self.payload = payload
+        super().__init__(self._format())
+
+    def _format(self) -> str:
+        parts = [f"[{self.code}] {self.message}"]
+        if self.status_code is not None:
+            parts.append(f"(HTTP {self.status_code})")
+        if self.hint:
+            parts.append(f"提示：{self.hint}")
+        return " ".join(parts)
+
+    def __repr__(self) -> str:
+        return (
+            f"SwApiError(code={self.code!r}, message={self.message!r}, "
+            f"hint={self.hint!r}, status_code={self.status_code!r})"
+        )
+
+
+def normalize_base_url(base_url: str) -> str:
+    """规范化 base_url。
+
+    - 去掉末尾斜杠；
+    - 已以 ``/sw-api`` 结尾时保持原样；
+    - 本机直连（127.0.0.1 / localhost / ::1）时不补前缀，因为本地服务
+      直接把 ``/api/sw`` 挂在根路径；
+    - 其余地址按部署约定自动补 ``/sw-api``。
+    """
+    if not isinstance(base_url, str) or not base_url.strip():
+        raise ConfigError("base_url 必须是非空字符串")
+
+    base = base_url.strip().rstrip("/")
+    parsed = urlsplit(base)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ConfigError(f"base_url 非法：{base_url!r}")
+
+    if base.endswith("/sw-api"):
+        return base
+    if parsed.hostname in _LOOPBACK_HOSTS:
+        return base
+    return f"{base}/sw-api"
+
+
+def _error_from_response(response: httpx.Response) -> SwApiError:
+    code = f"HTTP_{response.status_code}"
+    message = response.reason_phrase or "社工 API 请求失败"
+    hint = ""
+    payload: Any = None
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    if isinstance(payload, Mapping):
+        error = payload.get("error")
+        if isinstance(error, Mapping):
+            code = str(error.get("code") or code)
+            message = str(error.get("message") or message)
+            hint = str(error.get("hint") or "")
+        elif isinstance(error, str) and error:
+            message = error
+
+    return SwApiError(
+        code,
+        message,
+        hint,
+        status_code=response.status_code,
+        payload=payload,
+    )
+
+
+def _coerce_photo_file(item: Any) -> PhotoFile:
+    """接受 ``(filename, bytes, content_type)`` 或本地文件路径。"""
+    if isinstance(item, (str, os.PathLike)):
+        path = Path(item)
+        content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return path.name, path.read_bytes(), content_type
+
+    if isinstance(item, Sequence) and not isinstance(item, (bytes, bytearray)):
+        if len(item) != 3:
+            raise ValueError(
+                "files 每项必须是 (filename, bytes, content_type) 三元组或文件路径"
+            )
+        filename, content, content_type = item
+        if not isinstance(filename, str) or not filename:
+            raise ValueError("files 文件名必须是非空字符串")
+        if not isinstance(content, (bytes, bytearray, memoryview)):
+            raise ValueError("files 内容必须是 bytes")
+        if not isinstance(content_type, str) or not content_type:
+            raise ValueError("files content_type 必须是非空字符串")
+        return filename, bytes(content), content_type
+
+    raise ValueError("files 每项必须是 (filename, bytes, content_type) 三元组或文件路径")
+
+
+class SocialWorkClient:
+    """社工工作台 API 异步客户端。"""
+
+    def __init__(
+        self,
+        config: BridgeConfig | None = None,
+        *,
+        base_url: str | None = None,
+        token: str | None = None,
+        timeout: float | None = None,
+        upload_defaults: Mapping[str, Any] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+        config_path: str | os.PathLike[str] | None = None,
+    ) -> None:
+        self.config = config if config is not None else load_config(config_path)
+
+        self.base_url = normalize_base_url(base_url or self.config.base_url)
+
+        if token is None:
+            token = self.config.resolve_token()
+        token = token.strip()
+        if not token:
+            raise ConfigError("token 不能为空")
+        self.token = token
+
+        self.timeout = float(timeout if timeout is not None else self.config.timeout)
+        defaults = dict(self.config.upload_defaults)
+        if upload_defaults:
+            defaults.update(upload_defaults)
+        self.upload_defaults = defaults
+
+        self._client = httpx.AsyncClient(
+            verify=False,
+            timeout=self.timeout,
+            transport=transport,
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+
+    async def __aenter__(self) -> "SocialWorkClient":
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        url = f"{self.base_url}{path}"
+        try:
+            response = await self._client.request(method, url, **kwargs)
+        except httpx.HTTPError as exc:
+            raise SwApiError(
+                "HTTP_ERROR",
+                f"请求社工 API 失败：{exc}",
+                hint=url,
+            ) from exc
+
+        if response.status_code >= 400:
+            raise _error_from_response(response)
+
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise SwApiError(
+                "INVALID_RESPONSE",
+                "社工 API 返回了非 JSON 响应",
+                hint=url,
+                status_code=response.status_code,
+            ) from exc
+
+        if not isinstance(data, dict):
+            raise SwApiError(
+                "INVALID_RESPONSE",
+                "社工 API 响应不是 JSON 对象",
+                hint=url,
+                status_code=response.status_code,
+                payload=data,
+            )
+        return data
+
+    async def me(self) -> dict[str, Any]:
+        """当前 token 对应的账号信息。"""
+        return await self._request("GET", "/api/sw/me")
+
+    async def precheck(
+        self,
+        project: str,
+        activity: str,
+        hashes: Iterable[str],
+        shot_date: str | None = None,
+        scene: str | None = None,
+    ) -> dict[str, Any]:
+        """上传前按 sha256 去重预检，只比对不落盘。"""
+        body = {
+            "project": project,
+            "activity": activity,
+            "hashes": [str(item) for item in hashes],
+            "shot_date": shot_date,
+            "scene": scene,
+        }
+        return await self._request("POST", "/api/sw/photos/precheck", json=body)
+
+    async def upload_photos(
+        self,
+        project: str,
+        activity: str,
+        files: Iterable[PhotoFile | str | os.PathLike[str]],
+        shot_date: str,
+        scene: str = "",
+        note: str = "",
+        allow_duplicate: bool = False,
+        compress: bool = True,
+    ) -> dict[str, Any]:
+        """多文件批量上传；``files`` 以同名 ``files`` 字段重复 N 次。"""
+        form_files: list[tuple[str, PhotoFile]] = []
+        for item in files:
+            filename, content, content_type = _coerce_photo_file(item)
+            form_files.append(("files", (filename, content, content_type)))
+
+        if not form_files:
+            raise ValueError("files 不能为空")
+
+        data = {
+            "project": project,
+            "activity": activity,
+            "shot_date": shot_date or "",
+            "scene": scene or "",
+            "note": note or "",
+            "allow_duplicate": "true" if allow_duplicate else "false",
+            "compress": "true" if compress else "false",
+        }
+        return await self._request(
+            "POST",
+            "/api/sw/photos/upload",
+            data=data,
+            files=form_files,
+        )
+
+    async def upload_archive(
+        self,
+        project: str,
+        archive_path: str | os.PathLike[str],
+        shot_date: str = "",
+        allow_duplicate: bool = False,
+    ) -> dict[str, Any]:
+        """上传 zip 压缩包；压缩包一级目录名即活动归属。"""
+        path = Path(archive_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"压缩包不存在：{path}")
+
+        data = {
+            "project": project,
+            "shot_date": shot_date or "",
+            "allow_duplicate": "true" if allow_duplicate else "false",
+        }
+        with path.open("rb") as archive:
+            return await self._request(
+                "POST",
+                "/api/sw/photos/upload-archive",
+                data=data,
+                files={"archive": (path.name, archive, "application/zip")},
+            )
