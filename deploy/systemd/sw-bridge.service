@@ -6,10 +6,10 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/ubuntu/DSH/sw-bridge-lark
+WorkingDirectory=/home/ubuntu/DSH/sw-bridge
 # 环境变量文件（可选，含 token；与 config/bridge.toml 二选一或并用）
-EnvironmentFile=-/home/ubuntu/DSH/sw-bridge-lark/config/bridge.env
-ExecStart=/home/ubuntu/DSH/sw-bridge-lark/.venv/bin/python -m bridge run
+EnvironmentFile=-/home/ubuntu/DSH/sw-bridge/config/bridge.env
+ExecStart=/home/ubuntu/DSH/sw-bridge/.venv/bin/python -m bridge run
 Restart=always
 RestartSec=5
 # 长连接子进程退出码 0 不该反复重启同一秒

@@ -1,4 +1,4 @@
-# sw-bridge-lark · 社工工作台 IM 桥接
+# sw-bridge · 社工工作台 IM 桥接
 
 把社工工作台（social-worker）接到即时通讯工具：单聊发图片/文档 → 端侧 OCR 改名 → 写入社工 API；机器人往群里发通知。
 
@@ -6,7 +6,7 @@
 
 | 适配器 | 传输 | 状态 |
 |---|---|---|
-| 飞书 | 轮询 / 事件长连接 | 轮询已上线运行；长连接等专用应用凭据 |
+| 飞书 | 轮询 / 事件长连接 | 轮询已上线（专用应用 + `profile lark-bridge`）；长连接待旧连接释放 |
 | 钉钉 | Stream 长连接 | 代码完成，等企业内部应用权限 |
 | 企业微信 | — | 占位，官方限制见方案文档 |
 
@@ -55,13 +55,22 @@ printf 'SW_ADMIN_TOKEN=sk-sw-xxx\n' > config/bridge.env && chmod 600 config/brid
 systemd 托管：
 
 ```bash
-cp deploy/systemd/sw-bridge-lark.service ~/.config/systemd/user/
+cp deploy/systemd/sw-bridge.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now sw-bridge-lark.service
-journalctl --user -u sw-bridge-lark.service -f
+systemctl --user enable --now sw-bridge.service
+journalctl --user -u sw-bridge.service -f
 ```
 
-常驻服务已在 portal 的 systemd 面板里可见（来源标注 `sw-bridge-lark`）。
+常驻服务已在 portal 的 systemd 面板里可见（来源标注 `sw-bridge`）。
+
+当前线上状态：
+
+| 项 | 值 |
+|---|---|
+| 应用 | `cli_a954bc4ca37ddcd4`（益嘉仁社工工作台），lark-cli profile `lark-bridge` |
+| 传输 | `transport = "poll"`，间隔 5 秒 |
+| 登记会话 | `oc_42424e7774e808e8ee69dc5e414bc00d`（与你本人的单聊） |
+| 服务 | `sw-bridge.service`（user 级，`enabled` + `active`） |
 
 ## 端侧做什么
 
@@ -75,7 +84,9 @@ journalctl --user -u sw-bridge-lark.service -f
 
 - 社工服务端 `social-worker` **零改动**，只调它的 HTTP API
 - API 在本机 `127.0.0.1:8001`，图片不出机器
-- 飞书一个应用**同时只能一条事件长连接**，DSH 已占用 → 当前走轮询（最多 5 秒延迟）；要实时需再建一个专用应用并用 `profile` 隔离
+- 飞书一个应用**同时只能一条事件长连接**。专用应用 `cli_a954bc4ca37ddcd4` 上仍有 1 个不可见实例占着（`online_instance_cnt=1`，本机无进程持有），所以先跑轮询；长连接一旦释放，把 `transport` 改 `"long"` 重启即可，代码无需改动
+- 轮询模式下用户发消息后飞书仍会弹一次 `Internal error`——那是飞书推送事件失败的提示，不是桥接报错，切长连接后消失
+- **`open_id` 是应用级的**：换应用后同一个人的 `open_id` 会变，旧值发给新应用报 `99992361 invalid open_id`
 
 ## 历史
 
