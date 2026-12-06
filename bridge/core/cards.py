@@ -102,15 +102,17 @@ def status_card(
         body.append(
             _md("**归属还没选全**，现在发图片或文档不会入库。")
         )
-        body.append(_md("发送 `项目 <名称>`、`活动 <名称>` 选定。"))
+        body.append(_md("点下面的按钮选，或直接发 `项目 <名称>`、`活动 <名称>`。"))
 
     if pending:
         body.append(_md(pending))
 
+    elements = list(body)
+    elements += _button_rows([("选择项目 / 活动", {"act": "menu", "name": ""}, False)])
     return card(
         title="社工工作台 · 当前归属",
         subtitle="单聊上传 → OCR 改名 → 入库",
-        body=body,
+        body=elements,
         template=template,
         footer=footer,
     )
@@ -156,6 +158,9 @@ def upload_card(
     body: list[Card] = [_md(f"**{verdict}**"), _hr(), _fields(pairs)]
     if detail:
         body.append(_md(detail))
+    # 入库卡上留一个入口：写完这批想换项目/活动时不用再记指令
+    if ok:
+        body += _button_rows([("切换项目 / 活动", {"act": "menu", "name": ""}, False)])
 
     return card(title=title, subtitle=renamed or file_name, body=body, template=template)
 

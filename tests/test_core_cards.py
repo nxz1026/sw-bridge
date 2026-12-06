@@ -30,11 +30,12 @@ def _assert_card(card: dict) -> None:
     assert card["schema"] == "2.0"
     elements = card["body"]["elements"]
     assert elements
-    # 正文元素不能出现 2.0 已移除的标签（header 里的 plain_text 是合法的）
-    body_tags = _tags(elements)
-    assert "action" not in body_tags, "2.0 不支持 action 容器"
-    assert "note" not in body_tags, "2.0 不支持 note"
-    assert "plain_text" not in body_tags, "2.0 正文不用 plain_text"
+    # 正文「顶层元素」不能出现 2.0 已移除的标签；
+    # button 里的 text、select 的 placeholder/options 用 plain_text 是合法的。
+    top_tags = {e["tag"] for e in elements if isinstance(e.get("tag"), str)}
+    assert "action" not in _tags(elements), "2.0 不支持 action 容器"
+    assert "note" not in _tags(elements), "2.0 不支持 note"
+    assert "plain_text" not in top_tags, "2.0 正文顶层不用 plain_text"
     json.dumps(card, ensure_ascii=False)  # 必须可序列化
 
 
