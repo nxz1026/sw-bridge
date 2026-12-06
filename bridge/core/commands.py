@@ -5,6 +5,8 @@
     项目 X / 項目 X / project X / 项目：X
     活动 Y / activity Y
     状态 / status
+    选择 / menu
+    使用 / usage / 说明 / 怎么用
     帮助 / help / ? / ？
 """
 
@@ -16,7 +18,9 @@ from typing import Literal
 
 from .sessions import Session
 
-CommandKind = Literal["set_project", "set_activity", "status", "help", "menu"]
+CommandKind = Literal[
+    "set_project", "set_activity", "status", "help", "menu", "usage"
+]
 
 _ALIASES: dict[str, CommandKind] = {
     "项目": "set_project",
@@ -29,6 +33,10 @@ _ALIASES: dict[str, CommandKind] = {
     "选择": "menu",
     "選择": "menu",
     "menu": "menu",
+    "使用": "usage",
+    "说明": "usage",
+    "怎么用": "usage",
+    "usage": "usage",
     "帮助": "help",
     "help": "help",
     "?": "help",
@@ -80,8 +88,29 @@ def render_help() -> str:
         "  项目 <名称>   切换当前项目\n"
         "  活动 <名称>   切换当前活动\n"
         "  状态          查看当前项目/活动\n"
+        "  选择          弹出卡片选项目/活动\n"
+        "  使用          看上手三步\n"
         "  帮助          显示本说明\n"
         "也可以直接发图片（OCR 识别后改名入库）或文档（按扩展名入库）。"
+    )
+
+
+def render_usage() -> str:
+    """给一线社工看的最短上手路径（不是技术文档）。"""
+    return (
+        "怎么用（三步）\n"
+        "1. 选中归属：发「选择」，在卡片里点项目按钮，再在下拉里选活动。\n"
+        "   也可以直接发「项目 惠民社区保障资金项目」「活动 01-走访调研-第一期」。\n"
+        "2. 传材：选好后直接发照片/文档。\n"
+        "   · 照片：自动 OCR 识别文字，按识别结果改名（识别不出就按日期编名）\n"
+        "   · 文档：按扩展名进对应资料夹\n"
+        "3. 查进度：直接问，比如「花都项目哪个活动材料缺得最多」。\n\n"
+        "常用指令\n"
+        "  选择   点卡片选项目和活动\n"
+        "  状态   看当前归属\n"
+        "  使用   看这份说明\n"
+        "  帮助   看全部指令\n\n"
+        "注意：没选项目和活动时发图片不会入库；归属不对要先重选。"
     )
 
 

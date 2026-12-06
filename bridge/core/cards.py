@@ -194,6 +194,18 @@ def answer_card(
     return card(title=title, body=elements, template=template, footer=footer)
 
 
+def usage_card(text: str) -> Card:
+    """上手说明卡：正文 + 「开始选择」入口。"""
+    rows = _button_rows([("开始选择项目 / 活动", {"act": "menu", "name": ""}, True)],
+                        per_row=1)
+    return card(
+        title="怎么用",
+        subtitle="三步：选归属 → 传材 → 查进度",
+        body=[_md(text), *rows],
+        template=GREEN,
+    )
+
+
 def help_card() -> Card:
     body = [
         _md(

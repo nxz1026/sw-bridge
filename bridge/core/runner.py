@@ -145,6 +145,10 @@ def build_handler(
                 )
             if command.kind == "status":
                 return _status_reply(session)
+            if command.kind == "usage":
+                return Reply(commands.render_usage(), card=cards.usage_card(
+                    commands.render_usage()
+                ))
             if command.kind == "menu":
                 return await _menu_reply(session, msg, catalog)
             return Reply(commands.render_help(), card=cards.help_card())

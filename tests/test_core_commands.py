@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from bridge.core.commands import Command, parse, render_help, render_status
+from bridge.core.commands import (
+    Command,
+    parse,
+    render_help,
+    render_status,
+    render_usage,
+)
 from bridge.core.sessions import Session
 
 
@@ -57,6 +63,21 @@ def test_render_status_full() -> None:
 def test_render_status_missing_values() -> None:
     assert render_status(Session()) == "项目：未选择\n活动：未选择"
     assert render_status(Session(project="P")) == "项目：P\n活动：未选择"
+
+
+def test_usage_aliases() -> None:
+    for word in ("使用", "usage", "说明", "怎么用"):
+        assert parse(word) == Command("usage")
+
+    assert parse("随便说说") is None
+
+
+def test_render_usage_is_three_steps() -> None:
+    text = render_usage()
+
+    assert "怎么用（三步）" in text
+    assert "选择" in text and "OCR" in text
+    assert len(text.splitlines()) <= 20
 
 
 def test_render_help_lists_commands() -> None:

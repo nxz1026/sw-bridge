@@ -85,6 +85,15 @@ def test_upload_card_multi_detail() -> None:
     assert "共 3 个" in json.dumps(card, ensure_ascii=False)
 
 
+def test_answer_and_usage_cards() -> None:
+    answer = cards.answer_card(title="库内问答", text="**结论**：缺 9 项")
+    usage = cards.usage_card("怎么用（三步）\n1. 选归属")
+
+    for card in (answer, usage):
+        _assert_card(card)
+        assert any(n.get("tag") == "button" for n in _walk(card))
+
+
 def test_problem_error_help_cards() -> None:
     for card in (
         cards.problem_card(title="还不能入库", message="缺活动", hint="发送 `活动 X`"),

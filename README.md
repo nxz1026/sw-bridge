@@ -19,7 +19,7 @@ bridge/
   core/              与 IM 无关的业务
     models.py          Media / InboundMessage / Reply
     sessions.py        会话上下文 + 读取断点
-    commands.py        项目 / 活动 / 状态 / 帮助 / 选择
+    commands.py        项目 / 活动 / 状态 / 使用 / 帮助 / 选择
     library.py         统计快照（项目/活动/材料齐备计数）
     rag.py             库内问答：检索证据 + LLM 合成
     actions.py         卡片点选（Catalog + 回调处理）
@@ -66,6 +66,8 @@ journalctl --user -u sw-bridge.service -f
 ```
 
 常驻服务已在 portal 的 systemd 面板里可见（来源标注 `sw-bridge`）。
+
+**上手说明**：单聊发 `使用` 会回一张三步卡片（选归属 → 传材 → 查进度），带「开始选择」按钮。
 
 **库内问答**：直接问「惠民项目哪个活动缺得最多？」这类统计问题，走统计快照 + 文档片段 + LLM，
 详见 [docs/机器人接口.md](docs/机器人接口.md#11-库内问答rag)。

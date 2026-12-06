@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import mimetypes
 import tempfile
@@ -20,6 +21,13 @@ from .models import Reply
 
 def _content_type(filename: str) -> str:
     return mimetypes.guess_type(filename)[0] or "application/octet-stream"
+
+
+async def _maybe_thread(func: Any, *args: Any) -> Any:
+    """同步实现丢线程池，别让 OCR（首次加载模型要 1~2 秒）卡住事件循环。"""
+    if inspect.iscoroutinefunction(func):
+        return await func(*args)
+    return await asyncio.to_thread(func, *args)
 
 
 async def _call(value: Any) -> Any:
@@ -43,7 +51,7 @@ class ImageFlow:
         activity: str,
         shot_date: str,
     ) -> Reply:
-        text = await _call(self.ocr.recognize_text(media_bytes))
+        text = await _maybe_thread(self.ocr.recognize_text, media_bytes)
         text = (text or "").strip()
         name = make_photo_name(text, shot_date)
         preview = text[:80] if text else "（无）"

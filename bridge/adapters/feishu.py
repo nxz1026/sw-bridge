@@ -18,6 +18,7 @@ import contextlib
 from collections import deque
 import json
 import logging
+import os
 import re
 import tempfile
 import uuid
@@ -327,6 +328,7 @@ class FeishuAdapter(Adapter):
     async def run(self, *args: str) -> dict:
         """执行一次 ``lark-cli`` 调用，返回解析后的 data。"""
         cmd = self._build_cmd(*args)
+        proc: asyncio.subprocess.Process | None = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -339,6 +341,8 @@ class FeishuAdapter(Adapter):
         except FileNotFoundError as exc:
             raise AdapterError(f"找不到 lark-cli：{self.cli_path}") from exc
         except asyncio.TimeoutError as exc:
+            # wait_for 取消的是 communicate()，子进程还在跑，必须自己收尸
+            await self._terminate(proc)
             raise AdapterError(f"lark-cli 超时：{' '.join(args[:3])}") from exc
         except OSError as exc:
             raise AdapterError(f"启动 lark-cli 失败：{exc}") from exc
@@ -500,16 +504,15 @@ class FeishuAdapter(Adapter):
 
     async def update_card(self, token: str, card: dict[str, Any]) -> None:
         """用回调给的 token 原地更新卡片（30 分钟内最多 2 次）。"""
-        path = Path(tempfile.gettempdir()) / f"sw-card-{uuid.uuid4().hex}.json"
-        path.write_text(
-            json.dumps({"token": token, "card": card}, ensure_ascii=False),
-            encoding="utf-8",
-        )
-        await self.run(
-            "api", "POST", "/open-apis/interactive/v1/card/update",
-            "--as", "bot",
-            "--data", f"@{path}",
-        )
+        arg, path = self._card_arg({"token": token, "card": card})
+        try:
+            await self.run(
+                "api", "POST", "/open-apis/interactive/v1/card/update",
+                "--as", "bot",
+                "--data", arg,
+            )
+        finally:
+            self._drop_file(path)
 
     async def _reply(self, message_id: str, reply: Reply) -> None:
         if reply.card is not None:
@@ -545,23 +548,31 @@ class FeishuAdapter(Adapter):
         )
 
     async def send_card(self, chat_id: str, card: dict) -> None:
-        await self.run(
-            "im", "+messages-send",
-            "--as", "bot",
-            "--chat-id", chat_id,
-            "--msg-type", "interactive",
-            "--content", self._card_arg(card),
-        )
+        arg, path = self._card_arg(card)
+        try:
+            await self.run(
+                "im", "+messages-send",
+                "--as", "bot",
+                "--chat-id", chat_id,
+                "--msg-type", "interactive",
+                "--content", arg,
+            )
+        finally:
+            self._drop_file(path)
 
     async def send_card_to_message(self, message_id: str, card: dict) -> None:
         """卡片不支持 ``--reply-to``，直接按会话发送后再引用原消息。"""
-        await self.run(
-            "im", "+messages-send",
-            "--as", "bot",
-            "--chat-id", self._chat_of(message_id),
-            "--msg-type", "interactive",
-            "--content", self._card_arg(card),
-        )
+        arg, path = self._card_arg(card)
+        try:
+            await self.run(
+                "im", "+messages-send",
+                "--as", "bot",
+                "--chat-id", self._chat_of(message_id),
+                "--msg-type", "interactive",
+                "--content", arg,
+            )
+        finally:
+            self._drop_file(path)
 
     def _chat_of(self, message_id: str) -> str:
         chat_id = self._message_chats.get(message_id)
@@ -569,11 +580,26 @@ class FeishuAdapter(Adapter):
             raise AdapterError(f"不知道消息 {message_id} 属于哪个会话")
         return chat_id
 
-    def _card_arg(self, card: dict) -> str:
-        """卡片 JSON 交给 ``--content @file``，避免命令行长度与转义问题。"""
+    def _card_arg(self, card: dict) -> tuple[str, Path]:
+        """卡片 JSON 交给 ``--content @file``，避免命令行长度与转义问题。
+
+        返回 ``(参数, 路径)``；调用方用完必须删文件（里面有卡片正文，
+        更新卡片的还带回调 token）。
+        """
         path = Path(tempfile.gettempdir()) / f"sw-card-{uuid.uuid4().hex}.json"
-        path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
-        return f"@{path}"
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(card, ensure_ascii=False))
+        return f"@{path}", path
+
+    @staticmethod
+    def _drop_file(path: Path | None) -> None:
+        if path is None:
+            return
+        try:
+            path.unlink()
+        except OSError:
+            pass
 
     async def download(self, media: Media) -> bytes:
         message_id = self._media_messages.get(media.key)
