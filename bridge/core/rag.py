@@ -44,6 +44,7 @@ class Evidence:
     table: str
     activities: list[dict[str, Any]] = field(default_factory=list)
     snippets: list[dict[str, str]] = field(default_factory=list)
+    scope: str | None = None
 
     def as_text(self) -> str:
         parts = ["【统计汇总】", str(self.summary), "", "【活动明细】", self.table]
@@ -102,10 +103,13 @@ class Retriever:
         self, question: str, *, project: str | None = None
     ) -> Evidence:
         snapshot = await self.library.snapshot()
-        summary = totals(snapshot, project)
-        table = as_text(snapshot, project=project)
+        # 问题里点名了别的项目时以问题为准：会话归属只是默认值，
+        # 否则问「惠民有几个活动」会被当前会话的「花都」卡住，答成「库里没有」。
+        scope = self._scope(snapshot, question, project)
+        summary = totals(snapshot, scope)
+        table = as_text(snapshot, project=scope)
 
-        picked = self._pick(snapshot, question, project)
+        picked = self._pick(snapshot, question, scope)
         activities = [
             {
                 "project": a.project,
@@ -120,8 +124,51 @@ class Retriever:
         ]
         snippets = await self._snippets(picked, question)
         return Evidence(
-            summary=summary, table=table, activities=activities, snippets=snippets
+            summary=summary,
+            table=table,
+            activities=activities,
+            snippets=snippets,
+            scope=scope,
         )
+
+    # ── 归属 ──────────────────────────────────────────────
+
+    @staticmethod
+    def _aliases(name: str) -> set[str]:
+        """项目名的几种叫法：全名、社区前缀、去掉社区/资金/项目后的简称。"""
+        out = {name}
+        if "社区" in name:
+            out.add(name.split("社区")[0])
+        short = name.replace("社区", "").replace("资金", "").replace("项目", "")
+        if short:
+            out.add(short)
+        return {a for a in out if len(a) >= 2}
+
+    def _mentioned(self, snapshot: Snapshot, question: str) -> list[str]:
+        """问题里点名了哪些项目（可能 0、1 或多个）。"""
+        hits = [
+            p.project
+            for p in snapshot.projects
+            if any(a in question for a in self._aliases(p.project))
+        ]
+        if len(hits) > 1:
+            for kw in ("保障", "激励", "共享"):
+                if kw in question:
+                    narrowed = [h for h in hits if kw in h]
+                    if narrowed:
+                        return narrowed
+        return hits
+
+    def _scope(
+        self, snapshot: Snapshot, question: str, project: str | None
+    ) -> str | None:
+        """决定这次问答的统计范围。"""
+        hits = self._mentioned(snapshot, question)
+        if not hits:
+            return project
+        if project in hits:
+            return project
+        return hits[0] if len(hits) == 1 else None
 
     # ── 选活动 ────────────────────────────────────────────
 

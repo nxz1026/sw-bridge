@@ -177,3 +177,60 @@ def test_answer_falls_back_when_llm_errors():
     )
     assert "大模型暂时不可用" in text
     assert "活动数=2" in text
+
+
+def make_two_projects_sw():
+    """两个项目各一个活动，用来验证「问题点名项目」时不被会话归属卡住。"""
+    items = [{"no": 1, "name": "活动计划", "status": "ok"}]
+    return FakeSw(
+        projects=["惠民社区保障资金项目", "花都社区激励资金项目"],
+        activities={
+            "惠民社区保障资金项目": ["01-走访"],
+            "花都社区激励资金项目": ["02-招募"],
+        },
+        details={
+            ("惠民社区保障资金项目", "01-走访"): _detail(files=["01-计划书.md"], items=items),
+            ("花都社区激励资金项目", "02-招募"): _detail(files=["01-计划书.md"], items=items),
+        },
+        files={},
+    )
+
+
+def test_question_naming_other_project_overrides_session_scope():
+    sw = make_two_projects_sw()
+
+    async def go():
+        lib = Library(sw, ttl=0)
+        retriever = Retriever(sw, lib)
+        return await retriever.evidence(
+            "惠民社区保障资金项目有几个活动？", project="花都社区激励资金项目"
+        )
+
+    ev = _run(go())
+    assert ev.summary["项目数"] == 1
+    assert ev.summary["活动数"] == 1
+    assert "惠民社区保障资金项目" in ev.table
+    assert "花都社区激励资金项目" not in ev.table
+
+
+def test_mentioning_two_projects_falls_back_to_all():
+    sw = make_two_projects_sw()
+
+    async def go():
+        lib = Library(sw, ttl=0)
+        return await Retriever(sw, lib).evidence("惠民和花都各有多少活动？")
+
+    ev = _run(go())
+    assert ev.summary["项目数"] == 2
+
+
+def test_scope_keeps_session_project_when_question_silent():
+    sw = make_two_projects_sw()
+
+    async def go():
+        lib = Library(sw, ttl=0)
+        return await Retriever(sw, lib).evidence("还有哪些材料没交？", project="惠民社区保障资金项目")
+
+    ev = _run(go())
+    assert ev.summary["项目数"] == 1
+    assert "惠民社区保障资金项目" in ev.table

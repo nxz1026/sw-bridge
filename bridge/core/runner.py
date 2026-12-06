@@ -364,9 +364,12 @@ async def _answer_reply(question: str, *, project: str | None, asker: Any) -> Re
             f"这个问题我没查成：{type(exc).__name__}: {exc}",
             card=cards.error_card(message=str(exc)),
         )
+    # 卡片标题用「实际统计范围」，不是会话默认项目：问惠民时标题就该是惠民
+    shown = getattr(evidence, "scope", None) or project
     title = "库内问答"
-    if project:
-        title = f"{project.split('社区')[0]} · 库内问答"
+    if shown:
+        short = shown.replace("社区", "").replace("资金项目", "").replace("项目", "")
+        title = f"{short or shown} · 库内问答"
     return Reply(text, card=cards.answer_card(title=title, text=text))
 
 
