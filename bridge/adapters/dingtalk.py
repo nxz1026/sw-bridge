@@ -43,7 +43,7 @@ from dingtalk_stream import (
     DingTalkStreamClient,
 )
 
-from bridge.adapters.base import Adapter, AdapterError, MessageHandler
+from bridge.adapters.base import ActionHandler, Adapter, AdapterError, MessageHandler
 from bridge.core.models import InboundMessage, Media, Reply
 
 log = logging.getLogger("sw.adapters.dingtalk")
@@ -209,7 +209,11 @@ class DingTalkAdapter(Adapter):
         self._chatbot: _BridgeChatbotHandler | None = None
 
     # ── 生命周期 ──────────────────────────────────────────
-    async def start(self, handler: MessageHandler) -> None:
+    async def start(
+        self,
+        handler: MessageHandler,
+        on_action: ActionHandler | None = None,
+    ) -> None:
         """注册 Stream 回调并常驻，直到 ``stop()``。"""
         self._handler = handler
         self._loop = asyncio.get_running_loop()

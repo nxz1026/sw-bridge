@@ -19,7 +19,9 @@ bridge/
   core/              与 IM 无关的业务
     models.py          Media / InboundMessage / Reply
     sessions.py        会话上下文 + 读取断点
-    commands.py        项目 / 活动 / 状态 / 帮助
+    commands.py        项目 / 活动 / 状态 / 帮助 / 选择
+    actions.py         卡片点选（Catalog + 回调处理）
+    cards.py           飞书卡片 2.0 构造器
     pipeline.py        图片流（OCR→改名→入库）、文件流
     runner.py          建 handler、每适配器一个 task、退避重启
   adapters/          IM 差异全在这里
@@ -36,7 +38,7 @@ config/
   bridge.env         只放 token（gitignore）
 deploy/systemd/      systemd 单元
 docs/                 方案、重构设计、机器人接口
-tests/                133 条，全部离线
+tests/                141 条，全部离线
 ```
 
 **为什么这样切**：新增一种 IM 时只写 `adapters/xxx.py`（实现 `start/stop/send_text/send_markdown/download`），OCR、改名、入库、会话上下文、重启退避全部复用。反过来，改业务只动 `core/`，不用碰任何 IM SDK。
@@ -82,6 +84,7 @@ journalctl --user -u sw-bridge.service -f
 
 ## 关键前提
 
+- 单聊里发 `选择` 会收到一张可点卡片：点项目按钮、选活动下拉，选完再发图片就直接归档
 - 社工服务端 `social-worker` **零改动**，只调它的 HTTP API
 - API 在本机 `127.0.0.1:8001`，图片不出机器
 - 飞书一个应用**同时只能一条事件长连接**。专用应用 `cli_a954bc4ca37ddcd4` 上仍有 1 个不可见实例占着（`online_instance_cnt=1`，本机无进程持有），所以先跑轮询；长连接一旦释放，把 `transport` 改 `"long"` 重启即可，代码无需改动

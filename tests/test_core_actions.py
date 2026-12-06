@@ -1,0 +1,160 @@
+"""卡片交互测试：点选项目 / 活动，离线跑。"""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import json
+from pathlib import Path
+
+from bridge.core import cards
+from bridge.core.actions import Catalog, build_action_handler
+from bridge.core.models import ActionEvent
+from bridge.core.sessions import SessionStore
+
+PROJECTS = ["惠民社区保障资金项目", "花都社区激励资金项目"]
+ACTIVITIES = {
+    "惠民社区保障资金项目": ["01-走访调研-第一期", "02-联盟成立大会-第一期"],
+}
+
+
+def run_async(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        return asyncio.run(fn(*args, **kwargs))
+
+    return wrapper
+
+
+class FakeSw:
+    def __init__(self) -> None:
+        self.activity_calls: list[str] = []
+
+    async def projects(self) -> list[str]:
+        return list(PROJECTS)
+
+    async def activities(self, project: str) -> list[str]:
+        self.activity_calls.append(project)
+        return list(ACTIVITIES.get(project, []))
+
+
+def _handler(tmp_path: Path):
+    store = SessionStore(str(tmp_path / "state.json"))
+    return store, build_action_handler(sessions=store, catalog=Catalog(FakeSw()))
+
+
+def _event(act: str, value: str = "", chat_id: str = "oc_1") -> ActionEvent:
+    return ActionEvent(
+        adapter="feishu",
+        chat_id=chat_id,
+        operator_id="ou_1",
+        message_id="om_1",
+        act=act,
+        value=value,
+        token="tok",
+    )
+
+
+@run_async
+async def test_click_project_sets_it_and_clears_activity(tmp_path: Path) -> None:
+    store, handler = _handler(tmp_path)
+    store.set_project("feishu", "oc_1", "旧项目")
+    store.set_activity("feishu", "oc_1", "旧活动")
+
+    reply = await handler(_event("project", "惠民社区保障资金项目"))
+
+    session = store.get("feishu", "oc_1")
+    assert session.project == "惠民社区保障资金项目"
+    assert not session.activity  # 换项目必须清活动
+    assert reply is not None and reply.card is not None
+    assert "项目已设为" in reply.text
+    assert reply.card["schema"] == "2.0"
+
+
+@run_async
+async def test_click_activity_needs_project_first(tmp_path: Path) -> None:
+    store, handler = _handler(tmp_path)
+
+    reply = await handler(_event("activity", "01-走访调研-第一期"))
+
+    assert reply is not None and reply.card is not None
+    assert "先选项目" in json.dumps(reply.card, ensure_ascii=False)
+
+
+@run_async
+async def test_click_activity_sets_it(tmp_path: Path) -> None:
+    store, handler = _handler(tmp_path)
+    store.set_project("feishu", "oc_1", "惠民社区保障资金项目")
+
+    reply = await handler(_event("activity", "02-联盟成立大会-第一期"))
+
+    assert store.get("feishu", "oc_1").activity == "02-联盟成立大会-第一期"
+    assert reply is not None and "活动已设为" in reply.text
+
+
+@run_async
+async def test_unknown_choices_are_rejected(tmp_path: Path) -> None:
+    store, handler = _handler(tmp_path)
+
+    bad_project = await handler(_event("project", "不存在的项目"))
+    assert bad_project is not None
+    assert "没有这个项目" in bad_project.text
+
+    store.set_project("feishu", "oc_1", "惠民社区保障资金项目")
+    bad_activity = await handler(_event("activity", "不存在的活动"))
+    assert bad_activity is not None
+    assert "没有这个活动" in bad_activity.text
+    assert not store.get("feishu", "oc_1").activity
+
+
+@run_async
+async def test_unknown_action_returns_error_card(tmp_path: Path) -> None:
+    _, handler = _handler(tmp_path)
+
+    reply = await handler(_event("nonsense"))
+
+    assert reply is not None and reply.card is not None
+    assert "不认识的卡片操作" in reply.text
+
+
+@run_async
+async def test_menu_action_returns_selection_card(tmp_path: Path) -> None:
+    _, handler = _handler(tmp_path)
+
+    reply = await handler(_event("menu"))
+
+    assert reply is not None and reply.card is not None
+    body = json.dumps(reply.card, ensure_ascii=False)
+    assert "选择项目" in body and "选择活动" in body
+
+
+@run_async
+async def test_handler_never_raises_when_listing_fails(tmp_path: Path) -> None:
+    class Broken:
+        async def projects(self) -> list[str]:
+            raise RuntimeError("boom")
+
+        async def activities(self, project: str) -> list[str]:
+            raise RuntimeError("boom")
+
+    store = SessionStore(str(tmp_path / "state.json"))
+    handler = build_action_handler(sessions=store, catalog=Catalog(Broken()))
+
+    reply = await handler(_event("menu"))
+
+    assert reply is not None  # 取不到清单也要有回应
+
+
+def test_selection_card_only_uses_supported_tags() -> None:
+    card = cards.selection_card(
+        projects=PROJECTS,
+        activities=ACTIVITIES["惠民社区保障资金项目"],
+        project=PROJECTS[0],
+    )
+
+    assert card["schema"] == "2.0"
+    body = json.dumps(card, ensure_ascii=False)
+    assert "callback" in body
+    assert '"tag": "action"' not in body  # 2.0 不支持 action 容器
+    assert '"tag": "select_static"' in body
+    assert PROJECTS[1] in body

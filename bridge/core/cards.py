@@ -186,3 +186,119 @@ def help_card() -> Card:
             "**文档**　按扩展名归档到活动目录或项目根"),
     ]
     return card(title="社工工作台 · 用法", body=body, template=BLUE)
+
+
+# ---------------------------------------------------------------------------
+# 选择项目 / 活动
+# ---------------------------------------------------------------------------
+
+
+def _button(
+    text: str,
+    *,
+    value: dict[str, Any],
+    kind: str = "default",
+) -> Card:
+    return {
+        "tag": "button",
+        "text": {"tag": "plain_text", "content": text},
+        "type": kind,
+        "behaviors": [{"type": "callback", "value": value}],
+    }
+
+
+def _button_rows(
+    items: Iterable[tuple[str, dict[str, Any], bool]], per_row: int = 2
+) -> list[Card]:
+    """把按钮排成若干行（每行 ``per_row`` 个），2.0 用 column_set 布局。"""
+    rows: list[list[Card]] = []
+    current: list[Card] = []
+    for label, value, active in items:
+        current.append(
+            _button(label, value=value, kind="primary" if active else "default")
+        )
+        if len(current) == per_row:
+            rows.append(current)
+            current = []
+    if current:
+        rows.append(current)
+
+    return [
+        {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "columns": [
+                {"tag": "column", "width": "weighted", "weight": 1, "elements": [btn]}
+                for btn in row
+            ],
+        }
+        for row in rows
+    ]
+
+
+def selection_card(
+    *,
+    projects: Iterable[str] = (),
+    activities: Iterable[str] = (),
+    project: str | None = None,
+    activity: str | None = None,
+    hint: str | None = None,
+) -> Card:
+    """选项目 + 选活动：项目点按钮，活动点下拉。
+
+    项目最多 4 个，按钮最直观；活动动辄十几个，给下拉。
+    """
+    project_list = [p for p in projects if p]
+    activity_list = [a for a in activities if a]
+
+    elements: list[Card] = [
+        _md(
+            f"**当前项目**：{project or '未选择'}\n"
+            f"**当前活动**：{activity or '未选择'}"
+        ),
+        _hr(),
+        _md("**选择项目**"),
+    ]
+
+    if project_list:
+        buttons = [
+            (name, {"act": "project", "name": name}, name == project)
+            for name in project_list
+        ]
+        elements += _button_rows(buttons)
+    else:
+        elements.append(_md("<font color='grey'>没有可用项目</font>"))
+
+    elements.append(_hr())
+    elements.append(_md("**选择活动**"))
+
+    if not project:
+        elements.append(_md("<font color='grey'>先选项目，再选活动</font>"))
+    elif activity_list:
+        elements.append(
+            {
+                "tag": "select_static",
+                "placeholder": {"tag": "plain_text", "content": activity or "选择活动"},
+                "options": [
+                    {
+                        "text": {"tag": "plain_text", "content": name},
+                        "value": name,
+                    }
+                    for name in activity_list
+                ],
+                "behaviors": [{"type": "callback", "value": {"act": "activity"}}],
+            }
+        )
+    else:
+        elements.append(_md("<font color='grey'>该项目下没有活动目录</font>"))
+
+    if hint:
+        elements.append(_note([hint]))
+
+    return card(
+        title="选择项目和活动",
+        body=elements,
+        subtitle="点一下就行",
+        template=BLUE,
+        footer=["换项目后请重新选活动", "选好后直接发图片或文档"],
+    )

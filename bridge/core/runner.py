@@ -95,6 +95,7 @@ def build_handler(
     default_activity: str | None = None,
     dry_run: bool = False,
     download: Downloader | None = None,
+    catalog: Any = None,
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
@@ -139,6 +140,8 @@ def build_handler(
                 )
             if command.kind == "status":
                 return _status_reply(session)
+            if command.kind == "menu":
+                return await _menu_reply(session, msg, catalog)
             return Reply(commands.render_help(), card=cards.help_card())
         except Exception as exc:  # noqa: BLE001 - 契约要求永不抛
             logger.exception("处理消息失败：%s", msg.message_id)
@@ -238,9 +241,15 @@ class Runner:
     # 运行超过这么久再崩，退避从头开始
     STABLE_SECONDS = 60.0
 
-    def __init__(self, adapters: list[Adapter], handler: MessageHandler) -> None:
+    def __init__(
+        self,
+        adapters: list[Adapter],
+        handler: MessageHandler,
+        on_action: Any = None,
+    ) -> None:
         self.adapters = list(adapters)
         self.handler = handler
+        self.on_action = on_action
         self._tasks: list[asyncio.Task[None]] = []
         self._stopping = False
 
@@ -281,7 +290,7 @@ class Runner:
         while not self._stopping:
             started = loop.time()
             try:
-                await adapter.start(self.handler)
+                await adapter.start(self.handler, self.on_action)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - 平台故障不能拖垮进程
@@ -303,3 +312,23 @@ class Runner:
                 if stable
                 else min(delay * 2, self.MAX_RESTART_DELAY)
             )
+
+
+async def _menu_reply(session: Any, msg: InboundMessage, catalog: Any) -> Reply:
+    """`选择` 指令：给一张可点的卡片；没有 catalog 就退化成文字提示。"""
+    if catalog is None:
+        return _status_reply(session, note="用 `项目 X` / `活动 Y` 设置归属")
+
+    projects = await catalog.projects()
+    activities = await catalog.activities(session.project)
+    return Reply(
+        commands.render_status(session),
+        card=cards.selection_card(
+            projects=projects,
+            activities=activities,
+            project=session.project,
+            activity=session.activity,
+        ),
+        data={"kind": "selection", "project": session.project,
+              "activity": session.activity},
+    )

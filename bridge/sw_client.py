@@ -229,6 +229,26 @@ class SocialWorkClient:
         """当前 token 对应的账号信息。"""
         return await self._request("GET", "/api/sw/me")
 
+    async def projects(self) -> list[str]:
+        """有写权限的项目名清单（``/api/sw/me`` 的 ``projects``）。"""
+        me = await self.me()
+        return [name for name in (me.get("projects") or {}) if name]
+
+    async def activities(self, project: str) -> list[str]:
+        """项目下已有活动目录名；只给用户挑，不做业务判断。"""
+        seg = quote(project, safe="")
+        data = await self._request("GET", f"/api/sw/projects/{seg}/activities")
+        rows = data.get("existing") or []
+        names: list[str] = []
+        for row in rows:
+            if isinstance(row, str):
+                names.append(row)
+            elif isinstance(row, dict):
+                name = row.get("dirname") or row.get("name")
+                if name:
+                    names.append(str(name))
+        return names
+
     async def precheck(
         self,
         project: str,

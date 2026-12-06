@@ -20,6 +20,7 @@ from pathlib import Path
 
 from bridge.config import Config, as_redacted, load, validate
 from bridge.core.models import Media, Reply
+from bridge.core.actions import Catalog, build_action_handler
 from bridge.core.runner import Runner, build_handler
 from bridge.core.sessions import SessionStore
 
@@ -105,7 +106,9 @@ def build_adapters(cfg: Config, sessions: SessionStore, *, only: str | None = No
     return adapters
 
 
-def _make_handler(cfg: Config, sessions: SessionStore, adapters, *, dry_run: bool = False):
+def _make_handler(
+    cfg: Config, sessions: SessionStore, adapters, *, dry_run: bool = False, catalog=None
+):
     """把「按名字找适配器下载」注入给核心，核心因此不依赖具体适配器。"""
     by_name = {a.name: a for a in adapters}
 
@@ -123,6 +126,7 @@ def _make_handler(cfg: Config, sessions: SessionStore, adapters, *, dry_run: boo
         default_activity=cfg.core.default_activity or None,
         dry_run=dry_run,
         download=download,
+        catalog=catalog,
     )
 
 
@@ -133,7 +137,9 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
         logger.error("没有可启动的适配器，检查 config/bridge.toml")
         return 2
 
-    handler = _make_handler(cfg, sessions, adapters, dry_run=dry_run)
+    catalog = Catalog(_uploader(cfg))
+    handler = _make_handler(cfg, sessions, adapters, dry_run=dry_run, catalog=catalog)
+    on_action = build_action_handler(sessions=sessions, catalog=catalog)
     logger.info("适配器：%s", ", ".join(a.name for a in adapters))
 
     if once:
@@ -145,7 +151,7 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
                 logger.info("%s 单轮处理 %d 条", adapter.name, count)
         return 0
 
-    runner = Runner(adapters, handler)
+    runner = Runner(adapters, handler, on_action)
     try:
         await runner.run()
     finally:

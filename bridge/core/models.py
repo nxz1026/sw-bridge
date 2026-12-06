@@ -59,3 +59,25 @@ class Reply:
     markdown: bool = True
     card: dict[str, Any] | None = None
     data: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ActionEvent:
+    """卡片里的点击/选择。
+
+    ``token`` 是飞书给的延迟更新令牌（30 分钟、最多 2 次），
+    适配器拿它原地更新卡片；没有就退回「发一条新卡片」。
+    """
+
+    adapter: str
+    chat_id: str
+    operator_id: str
+    message_id: str
+    act: str
+    value: str = ""
+    token: str = ""
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def session_key(self) -> tuple[str, str]:
+        return (self.adapter, self.chat_id)

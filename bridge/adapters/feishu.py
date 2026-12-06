@@ -24,8 +24,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Protocol
 
-from bridge.adapters.base import Adapter, AdapterError, MessageHandler
-from bridge.core.models import InboundMessage, Media, Reply
+from bridge.adapters.base import ActionHandler, Adapter, AdapterError, MessageHandler
+from bridge.core.models import ActionEvent, InboundMessage, Media, Reply
 
 log = logging.getLogger("sw.bridge.feishu")
 
@@ -305,6 +305,7 @@ class FeishuAdapter(Adapter):
         self._handler: MessageHandler | None = None
 
         # Media 只有 key，没有 message_id；下载时靠这里反查。
+        self._card_proc: asyncio.subprocess.Process | None = None
         self._media_messages: dict[str, str] = {}
         self._message_chats: dict[str, str] = {}
         self._memory_positions: dict[str, int] = {}
@@ -365,6 +366,149 @@ class FeishuAdapter(Adapter):
             "im", "+messages-mget",
             "--as", "bot",
             "--message-ids", message_id,
+        )
+
+    # ── 卡片回调 ──────────────────────────────────────────
+
+    async def _spawn_card_events(self) -> asyncio.subprocess.Process:
+        cmd = self._build_cmd(
+            "event", "consume", "card.action.trigger", "--as", "bot"
+        )
+        return await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+    async def _run_card_events(self, on_action: ActionHandler) -> None:
+        delay = 1.0
+        while not self._stopping:
+            proc: asyncio.subprocess.Process | None = None
+            try:
+                proc = await self._spawn_card_events()
+                self._card_proc = proc
+                log.info("飞书卡片回调已启动 pid=%s", getattr(proc, "pid", "?"))
+                await self._consume_card_events(proc, on_action)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                log.exception("飞书卡片回调异常")
+            finally:
+                self._card_proc = None
+                await self._terminate(proc)
+
+            if self._stopping:
+                break
+            log.warning("飞书卡片回调断开，%.0fs 后重连", delay)
+            await self._sleep(delay)
+            delay = min(delay * 2, MAX_BACKOFF)
+
+    async def _consume_card_events(
+        self, proc: asyncio.subprocess.Process, on_action: ActionHandler
+    ) -> int:
+        stdout = proc.stdout
+        if stdout is None:
+            return 0
+        count = 0
+        drain = (
+            asyncio.create_task(self._drain_stderr(proc))
+            if proc.stderr is not None
+            else None
+        )
+        try:
+            while not self._stopping:
+                line = await stdout.readline()
+                if not line:
+                    break
+                text = line.decode("utf-8", "replace").strip()
+                if not text.startswith("{"):
+                    continue
+                try:
+                    data = json.loads(text)
+                except json.JSONDecodeError:
+                    log.warning("卡片回调不是合法 JSON：%s", text[:120])
+                    continue
+                payload = data.get("message") if isinstance(data.get("message"), dict) else data
+                event = self._card_event_to_action(payload)
+                if event is None:
+                    continue
+                await self._apply_action(event, on_action)
+                count += 1
+        finally:
+            if drain is not None:
+                drain.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await drain
+        return count
+
+    def _card_event_to_action(self, data: dict[str, Any]) -> ActionEvent | None:
+        raw_value = data.get("action_value") or ""
+        value: dict[str, Any] = {}
+        if isinstance(raw_value, dict):
+            value = raw_value
+        elif isinstance(raw_value, str) and raw_value.strip().startswith("{"):
+            try:
+                value = json.loads(raw_value)
+            except json.JSONDecodeError:
+                value = {}
+        act = str(value.get("act") or data.get("action_name") or "")
+        if not act:
+            return None
+        choice = data.get("option") or value.get("name") or data.get("input_value") or ""
+        return ActionEvent(
+            adapter=self.name,
+            chat_id=str(data.get("chat_id") or ""),
+            operator_id=str(data.get("operator_id") or ""),
+            message_id=str(data.get("message_id") or ""),
+            act=act,
+            value=str(choice),
+            token=str(data.get("token") or ""),
+            raw=data,
+        )
+
+    async def _apply_action(
+        self, event: ActionEvent, on_action: ActionHandler
+    ) -> None:
+        try:
+            reply = await on_action(event)
+        except Exception:  # noqa: BLE001 - 回调异常不能中断传输
+            log.exception("处理卡片回调失败 chat=%s", event.chat_id)
+            return
+        if reply is None:
+            return
+
+        if reply.card is not None:
+            if event.token:
+                try:
+                    await self.update_card(event.token, reply.card)
+                    return
+                except AdapterError as exc:
+                    log.warning("原地更新卡片失败，改发新卡片：%s", exc)
+            if event.chat_id:
+                try:
+                    await self.send_card(event.chat_id, reply.card)
+                    return
+                except AdapterError as exc:
+                    log.warning("发新卡片失败，退回文本：%s", exc)
+
+        if event.chat_id:
+            try:
+                await self.send_markdown(event.chat_id, reply.text)
+            except AdapterError as exc:
+                log.warning("交互回执发送失败：%s", exc)
+
+    async def update_card(self, token: str, card: dict[str, Any]) -> None:
+        """用回调给的 token 原地更新卡片（30 分钟内最多 2 次）。"""
+        path = Path(tempfile.gettempdir()) / f"sw-card-{uuid.uuid4().hex}.json"
+        path.write_text(
+            json.dumps({"token": token, "card": card}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        await self.run(
+            "api", "POST", "/open-apis/interactive/v1/card/update",
+            "--as", "bot",
+            "--data", f"@{path}",
         )
 
     async def _reply(self, message_id: str, reply: Reply) -> None:
@@ -454,12 +598,28 @@ class FeishuAdapter(Adapter):
 
     # ── 生命周期 ──────────────────────────────────────────
 
-    async def start(self, handler: MessageHandler) -> None:
+    async def start(
+        self,
+        handler: MessageHandler,
+        on_action: ActionHandler | None = None,
+    ) -> None:
         self._handler = handler
         self._stopping = False
         self._stop_event = asyncio.Event()
         if self.transport == "long":
-            await self._run_long(handler)
+            if on_action is None:
+                await self._run_long(handler)
+                return
+            # 卡片回调与消息事件各占一条子进程，共用同一个本地 event bus
+            cards_task = asyncio.create_task(
+                self._run_card_events(on_action), name="feishu:card-actions"
+            )
+            try:
+                await self._run_long(handler)
+            finally:
+                cards_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await cards_task
         elif self.transport == "poll":
             await self._run_poll(handler)
         else:
@@ -468,9 +628,9 @@ class FeishuAdapter(Adapter):
     async def stop(self) -> None:
         self._stopping = True
         self._stop_event.set()
-        proc = self._proc
-        if proc is not None:
-            await self._terminate(proc)
+        for proc in (self._proc, self._card_proc):
+            if proc is not None:
+                await self._terminate(proc)
 
     async def _sleep(self, delay: float) -> None:
         with contextlib.suppress(asyncio.TimeoutError):

@@ -415,7 +415,7 @@ class FlakyAdapter(Adapter):
         self.stopped = False
         self._block = asyncio.Event()
 
-    async def start(self, handler) -> None:
+    async def start(self, handler, on_action=None) -> None:
         self.starts += 1
         if self.starts == 1:
             raise RuntimeError("第一次启动就崩")

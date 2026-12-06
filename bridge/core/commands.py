@@ -16,7 +16,7 @@ from typing import Literal
 
 from .sessions import Session
 
-CommandKind = Literal["set_project", "set_activity", "status", "help"]
+CommandKind = Literal["set_project", "set_activity", "status", "help", "menu"]
 
 _ALIASES: dict[str, CommandKind] = {
     "项目": "set_project",
@@ -26,6 +26,9 @@ _ALIASES: dict[str, CommandKind] = {
     "activity": "set_activity",
     "状态": "status",
     "status": "status",
+    "选择": "menu",
+    "選择": "menu",
+    "menu": "menu",
     "帮助": "help",
     "help": "help",
     "?": "help",

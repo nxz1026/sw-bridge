@@ -13,9 +13,10 @@ from __future__ import annotations
 import abc
 from collections.abc import Awaitable, Callable
 
-from bridge.core.models import InboundMessage, Media, Reply
+from bridge.core.models import ActionEvent, InboundMessage, Media, Reply
 
 MessageHandler = Callable[[InboundMessage], Awaitable[Reply | None]]
+ActionHandler = Callable[[ActionEvent], Awaitable[Reply | None]]
 
 
 class AdapterError(RuntimeError):
@@ -36,7 +37,12 @@ class Adapter(abc.ABC):
     name: str = "base"
 
     @abc.abstractmethod
-    async def start(self, handler: MessageHandler) -> None: ...
+    async def start(
+        self,
+        handler: MessageHandler,
+        on_action: ActionHandler | None = None,
+    ) -> None:
+        """常驻接收消息；``on_action`` 为卡片交互回调（平台不支持可忽略）。"""
 
     @abc.abstractmethod
     async def stop(self) -> None: ...

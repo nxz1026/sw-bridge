@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from bridge.adapters.base import Adapter, AdapterError, MessageHandler
+from bridge.adapters.base import ActionHandler, Adapter, AdapterError, MessageHandler
 from bridge.core.models import Media
 
 DEFAULT_REASON = "企业微信路线暂缓：外部客户群无法添加机器人"
@@ -34,7 +34,11 @@ class WecomAdapter(Adapter):
         """返回暂缓原因，供启动自检或状态查询展示。"""
         return self.reason
 
-    async def start(self, handler: MessageHandler) -> None:
+    async def start(
+        self,
+        handler: MessageHandler,
+        on_action: ActionHandler | None = None,
+    ) -> None:
         raise AdapterError(self.reason)
 
     async def stop(self) -> None:
