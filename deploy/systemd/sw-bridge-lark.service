@@ -1,6 +1,6 @@
 [Unit]
 Description=社工工作台 IM 桥接（飞书/钉钉/企微 多适配器）
-Documentation=https://github.com/nxz1026/sw-bridge-lark
+Documentation=https://github.com/nxz1026/sw-bridge
 After=network-online.target
 Wants=network-online.target
 
