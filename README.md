@@ -76,9 +76,9 @@ journalctl --user -u sw-bridge.service -f
 
 | 项 | 值 |
 |---|---|
-| 应用 | `cli_a954bc4ca37ddcd4`（益嘉仁社工工作台），lark-cli profile `lark-bridge` |
-| 传输 | `transport = "poll"`，间隔 5 秒 |
-| 登记会话 | `oc_42424e7774e808e8ee69dc5e414bc00d`（与你本人的单聊） |
+| 应用 | `cli_aabfdf78d678dbc6`（社工工作台），lark-cli profile `sw-bridge` |
+| 传输 | `transport = "long"`（事件长连接，独立应用独占一条） |
+| 会话 | 单聊 `oc_32fe48f97a8b9071149cb20b149f48dc`；群 `oc_01c5a08b409573c29c7f0f482e359bfa`（shegongWokrplace，群通知默认发这里） |
 | 服务 | `sw-bridge.service`（user 级，`enabled` + `active`） |
 
 ## 端侧做什么
