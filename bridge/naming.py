@@ -44,15 +44,17 @@ def make_photo_name(
     shot_date: str,
     ext: str = ".jpg",
     max_len: int = 40,
+    fallback: str = _FALLBACK_SLUG,
 ) -> str:
     """由 OCR 文本生成 `"{shot_date}_{slug}{ext}"`。
 
     - 去掉文件名非法字符、控制字符，压缩空白
     - 只保留中英文、数字、空格与 `-` `_`，避免其他标点进入文件名
-    - slug 为空时回退为 `"图片"`
+    - OCR 没认到字时用 ``fallback``（调用方传「项目 + 活动」，
+      手机原文件名通常是无意义的 IMG_1234，只能靠归属补语义）
     - `max_len` 限制 slug 长度（按字符计）
     """
-    slug = _clean_text(ocr_text)
+    slug = _clean_text(ocr_text) or _clean_text(fallback)
     if max_len > 0:
         slug = slug[:max_len]
     slug = slug.strip(" -_")

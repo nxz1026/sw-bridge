@@ -27,6 +27,25 @@ logger = logging.getLogger(__name__)
 DUPLICATE_CODE = "DUPLICATE_BATCH"
 
 
+# 项目名里这些后缀对文件名没信息量，去掉后更像「哪儿 + 哪场」。
+_PROJECT_NOISE = ("保障资金项目", "激励资金项目", "资金项目", "社区", "居委会", "项目")
+
+
+def _short_project(project: str) -> str:
+    """``花都社区保障资金项目`` → ``花都``；去完为空就退回原名。"""
+    out = project or ""
+    for noise in _PROJECT_NOISE:
+        out = out.replace(noise, "")
+    out = " ".join(out.split()) or (project or "")
+    return out
+
+
+def _fallback_name(project: str, activity: str) -> str:
+    """OCR 没认到字时的兜底名：「花都 16-微创投公益行动-第一期」。"""
+    parts = [p for p in (_short_project(project), (activity or "").strip()) if p]
+    return " ".join(parts)
+
+
 def _content_type(filename: str) -> str:
     return mimetypes.guess_type(filename)[0] or "application/octet-stream"
 
@@ -84,7 +103,9 @@ class ImageFlow:
     ) -> Reply:
         text = await _maybe_thread(self.ocr.recognize_text, media_bytes)
         text = (text or "").strip()
-        name = make_photo_name(text, shot_date)
+        name = make_photo_name(
+            text, shot_date, fallback=_fallback_name(project, activity)
+        )
         preview = text[:80] if text else "（无）"
 
         if self.dry_run:

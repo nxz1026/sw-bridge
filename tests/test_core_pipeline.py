@@ -132,7 +132,8 @@ async def test_image_flow_empty_ocr_uses_fallback_name() -> None:
         b"x", project="P", activity="A", shot_date="2026-12-06"
     )
 
-    assert "2026-12-06_图片.jpg" in reply.text
+    # 没认到字时用「项目 + 活动」兜底，而不是无意义的「图片」
+    assert "2026-12-06_P A.jpg" in reply.text
     assert "识别文字：（无）" in reply.text
 
 
