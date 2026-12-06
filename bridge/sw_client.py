@@ -176,7 +176,7 @@ class SocialWorkClient:
         self.upload_defaults = defaults
 
         self._client = httpx.AsyncClient(
-            verify=False,
+            verify=True,
             timeout=self.timeout,
             transport=transport,
             headers={"Authorization": f"Bearer {self.token}"},

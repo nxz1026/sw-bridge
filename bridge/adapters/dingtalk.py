@@ -199,6 +199,7 @@ class DingTalkAdapter(Adapter):
 
         self._token = ""
         self._token_deadline = 0.0
+        self._token_lock = asyncio.Lock()
 
         self._handler: MessageHandler | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -331,6 +332,13 @@ class DingTalkAdapter(Adapter):
         if self._token and now < self._token_deadline:
             return self._token
 
+        async with self._token_lock:
+            now = time.time()
+            if self._token and now < self._token_deadline:
+                return self._token
+            return await self._refresh_token(now)
+
+    async def _refresh_token(self, now: float) -> str:
         try:
             resp = await self._http.post(
                 f"{OAPI}/v1.0/oauth2/accessToken",
