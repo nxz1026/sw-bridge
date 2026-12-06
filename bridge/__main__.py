@@ -245,8 +245,12 @@ async def _cmd_notify(cfg: Config, *, adapter: str, chat: str, text: str) -> int
     if not adapters:
         logger.error("没有可用的适配器 %s", adapter)
         return 2
-    await adapters[0].send_markdown(chat or _default_notify_chat(cfg, adapter), text)
-    logger.info("已发送到 %s", chat)
+    target = chat or _default_notify_chat(cfg, adapter)
+    if not target:
+        logger.error("没有收件会话：给 --chat，或在配置里设 default_notify_chat")
+        return 2
+    await adapters[0].send_markdown(target, text)
+    logger.info("已发送到 %s", target)
     return 0
 
 
