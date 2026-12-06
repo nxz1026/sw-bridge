@@ -1,279 +1,37 @@
-"""飞书适配器：实时事件长连接 + 轮询兜底。
-
-两种传输共用同一套解析与发送逻辑：
-
-- ``transport="long"``：常驻 ``lark-cli event consume im.message.receive_v1``
-  子进程，stdout 是 NDJSON，一行一个事件。子进程退出后指数退避重启。
-- ``transport="poll"``：按 chat 轮询 ``im +chat-messages-list``，靠
-  ``message_position`` 断点续读，首次见到会话时先建基线。
-
-所有 ``lark-cli`` 调用都走 ``--json``；配置了 ``profile`` 时自动带
-``--profile``。适配器只负责收发与下载，不碰 OCR/入库。
-"""
+"""飞书适配器核心实现。"""
 
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict, deque
 import contextlib
-from collections import deque
 import json
 import logging
-from collections import OrderedDict
-import os
-import re
-import tempfile
-import uuid
 from pathlib import Path
-from typing import Any, Protocol
+import tempfile
+from typing import Any
 
 from bridge.adapters.base import ActionHandler, Adapter, AdapterError, MessageHandler
+from bridge.adapters.feishu.client import (
+    FeishuClient,
+    build_lark_cmd,
+    card_arg,
+    drop_file,
+    terminate_proc,
+)
+from bridge.adapters.feishu.helpers import (
+    DEFAULT_TIMEOUT,
+    MAX_BACKOFF,
+    SessionStore,
+    _event_message_type,
+    _media_for,
+    _position_of,
+    _split_content,
+    event_to_message,
+)
 from bridge.core.models import ActionEvent, InboundMessage, Media, Reply
 
 log = logging.getLogger("sw.bridge.feishu")
-
-IMAGE_RE = re.compile(r"\[(?:Image|图片)\s*:\s*(img_[A-Za-z0-9_\-]+)\]", re.I)
-FILE_RE = re.compile(
-    r'<file\s+key="(file_[A-Za-z0-9_\-]+)"(?:\s+name="([^"]*)")?'
-)
-DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
-
-DEFAULT_TIMEOUT = 90.0
-MAX_BACKOFF = 30.0
-
-try:  # 核心会话存储可能尚未就绪，用协议描述适配器依赖的最小接口
-    from bridge.core.sessions import SessionStore  # type: ignore[import-not-found]
-except ImportError:  # pragma: no cover - 取决于仓库当前进度
-
-    class SessionStore(Protocol):  # type: ignore[no-redef]
-        def get_pos(self, adapter: str, chat_id: str) -> int | None: ...
-
-        def set_pos(self, adapter: str, chat_id: str, pos: int) -> None: ...
-
-
-# ── 解析辅助 ──────────────────────────────────────────────
-
-
-def parse_image_key(content: str) -> str | None:
-    """从渲染文本里取 image_key：``[Image: img_x]`` / ``[图片: img_x]``。"""
-    match = IMAGE_RE.search(content or "")
-    return match.group(1) if match else None
-
-
-def parse_file(content: str) -> tuple[str, str | None] | None:
-    """从渲染文本里取 ``(file_key, name)``；没有 name 属性时 name 为 None。"""
-    match = FILE_RE.search(content or "")
-    if not match:
-        return None
-    key, name = match.group(1), match.group(2)
-    if name == "":
-        name = "未命名文件"
-    return key, name
-
-
-def date_of(create_time: str) -> str:
-    match = DATE_RE.match((create_time or "").strip())
-    if match:
-        return match.group(1)
-    import time as _time
-
-    return _time.strftime("%Y-%m-%d")
-
-
-def lark_result(stdout: str) -> dict:
-    """解析 ``lark-cli --json`` 输出，返回其中的 ``data``。
-
-    兼容裸数据（没有 ``ok``/``data`` 包裹）的输入；``ok=false`` 或非法
-    JSON 抛 ``AdapterError``。
-    """
-    text = (stdout or "").strip()
-    if not text:
-        raise AdapterError("lark-cli 无输出")
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise AdapterError(f"lark-cli 输出不是 JSON：{text[:300]}") from exc
-    if not isinstance(payload, dict):
-        raise AdapterError(f"lark-cli 输出不是 JSON 对象：{text[:300]}")
-
-    if payload.get("ok") is False:
-        error = payload.get("error") or {}
-        if not isinstance(error, dict):
-            error = {}
-        raise AdapterError(
-            f"{error.get('message') or 'lark-cli 调用失败'}"
-            f"（{error.get('type')}/{error.get('subtype') or error.get('code')}）"
-        )
-
-    if "data" in payload:
-        data = payload["data"]
-        return data if isinstance(data, dict) else {"data": data}
-    if "ok" in payload:
-        return {}
-    return payload
-
-
-def _unwrap_event(event: dict) -> dict:
-    inner = event.get("event")
-    return inner if isinstance(inner, dict) else event
-
-
-def _message_of(ev: dict) -> dict:
-    message = ev.get("message")
-    return message if isinstance(message, dict) else ev
-
-
-def _sender_of(ev: dict) -> dict:
-    sender = ev.get("sender")
-    return sender if isinstance(sender, dict) else {}
-
-
-def _sender_type(ev: dict, message: dict, sender: dict) -> str:
-    value = (
-        sender.get("sender_type")
-        or message.get("sender_type")
-        or ev.get("sender_type")
-        or ""
-    )
-    return str(value).lower()
-
-
-def _sender_id_of(sender: dict, ev: dict) -> str:
-    sid = sender.get("sender_id")
-    if isinstance(sid, dict):
-        for key in ("open_id", "user_id", "union_id"):
-            if sid.get(key):
-                return str(sid[key])
-    elif sid:
-        return str(sid)
-    for key in ("open_id", "user_id", "union_id", "id", "sender_id"):
-        value = sender.get(key) or ev.get(key)
-        if isinstance(value, str) and value:
-            return value
-    return ""
-
-
-def _event_message_type(event: dict) -> str:
-    if not isinstance(event, dict):
-        return ""
-    ev = _unwrap_event(event)
-    message = _message_of(ev)
-    value = (
-        message.get("message_type")
-        or message.get("msg_type")
-        or ev.get("message_type")
-        or ev.get("msg_type")
-        or ""
-    )
-    return str(value).lower()
-
-
-def _split_content(content: Any) -> tuple[str, dict | None]:
-    """把消息 content 拆成 (渲染文本, 结构化数据)。
-
-    飞书 API 的 content 是 JSON 字符串（``{"text": "..."}`` /
-    ``{"image_key": "..."}``），而 ``lark-cli event consume`` 可能直接给
-    渲染好的文本，两种都要兼容。
-    """
-    if isinstance(content, dict):
-        data: dict | None = content
-        text = data.get("text")
-        return (text if isinstance(text, str) else ""), data
-
-    raw = "" if content is None else str(content)
-    stripped = raw.strip()
-    if stripped.startswith("{"):
-        try:
-            parsed = json.loads(stripped)
-        except json.JSONDecodeError:
-            parsed = None
-        if isinstance(parsed, dict):
-            text = parsed.get("text")
-            return (text if isinstance(text, str) else raw), parsed
-    return raw, None
-
-
-def _media_for(msg_type: str, rendered: str, data: dict | None) -> list[Media]:
-    data = data or {}
-    if msg_type == "image":
-        key = parse_image_key(rendered) or data.get("image_key")
-        if key:
-            return [Media(kind="image", key=str(key))]
-    elif msg_type == "file":
-        parsed = parse_file(rendered)
-        if parsed:
-            key, name = parsed
-        else:
-            key = data.get("file_key")
-            name = data.get("file_name") or data.get("name")
-        if key:
-            return [Media(kind="file", key=str(key), name=name or None)]
-    return []
-
-
-def event_to_message(event: dict, *, adapter: str = "feishu") -> InboundMessage | None:
-    """把一个飞书事件（或轮询返回的消息）翻译成 ``InboundMessage``。
-
-    - ``sender_type == "app"`` 的消息直接丢弃，防止机器人回环。
-    - 文本消息 ``text`` 为正文；图片/文件放进 ``media``，取不到 key 时
-      交给适配器再调 ``messages-mget`` 补齐。
-    - 缺 ``chat_id`` / ``message_id`` 的事件返回 ``None``。
-    """
-    if not isinstance(event, dict):
-        return None
-    ev = _unwrap_event(event)
-    message = _message_of(ev)
-    sender = _sender_of(ev)
-
-    if _sender_type(ev, message, sender) == "app":
-        return None
-
-    chat_id = message.get("chat_id") or ev.get("chat_id") or ""
-    message_id = message.get("message_id") or ev.get("message_id") or ""
-    if not chat_id or not message_id:
-        return None
-
-    msg_type = _event_message_type(event)
-    content = message.get("content")
-    if content is None:
-        body = message.get("body")
-        if isinstance(body, dict):
-            content = body.get("content")
-    if content is None:
-        content = ev.get("content")
-
-    rendered, data = _split_content(content)
-    media = _media_for(msg_type, rendered, data)
-
-    text: str | None = None
-    if msg_type == "text":
-        text = rendered
-    elif not media:
-        text = rendered or None
-
-    chat_type_raw = message.get("chat_type") or ev.get("chat_type")
-    chat_type = "group" if chat_type_raw == "group" else "p2p"
-
-    return InboundMessage(
-        adapter=adapter,
-        chat_id=str(chat_id),
-        chat_type=chat_type,
-        sender_id=_sender_id_of(sender, ev),
-        message_id=str(message_id),
-        text=text,
-        media=media,
-        raw=event,
-    )
-
-
-def _position_of(message: dict) -> int | None:
-    value = message.get("message_position")
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-# ── 适配器 ────────────────────────────────────────────────
 
 
 class FeishuAdapter(Adapter):
@@ -306,6 +64,12 @@ class FeishuAdapter(Adapter):
         self._proc: asyncio.subprocess.Process | None = None
         self._handler: MessageHandler | None = None
 
+        self.client = FeishuClient(
+            cli_path=self.cli_path,
+            profile=self.profile,
+            timeout=self._timeout,
+        )
+
         # Media 只有 key，没有 message_id；下载时靠这里反查。
         self._card_proc: asyncio.subprocess.Process | None = None
         # 两个反查表只服务「最近处理的那批消息」，给个上限防止长驻进程涨内存
@@ -322,42 +86,14 @@ class FeishuAdapter(Adapter):
     # ── lark-cli ──────────────────────────────────────────
 
     def _build_cmd(self, *args: str) -> list[str]:
-        cmd = [self.cli_path]
-        if self.profile:
-            cmd += ["--profile", self.profile]
-        cmd += list(args)
-        # `event consume` 原生输出 NDJSON，不接受 --json，加了会直接退出
-        if args and args[0] != "event":
-            cmd.append("--json")
-        return cmd
+        return build_lark_cmd(self.cli_path, self.profile, *args)
 
     async def run(self, *args: str) -> dict:
         """执行一次 ``lark-cli`` 调用，返回解析后的 data。"""
-        cmd = self._build_cmd(*args)
-        proc: asyncio.subprocess.Process | None = None
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            out, err = await asyncio.wait_for(
-                proc.communicate(), timeout=self._timeout
-            )
-        except FileNotFoundError as exc:
-            raise AdapterError(f"找不到 lark-cli：{self.cli_path}") from exc
-        except asyncio.TimeoutError as exc:
-            # wait_for 取消的是 communicate()，子进程还在跑，必须自己收尸
-            await self._terminate(proc)
-            raise AdapterError(f"lark-cli 超时：{' '.join(args[:3])}") from exc
-        except OSError as exc:
-            raise AdapterError(f"启动 lark-cli 失败：{exc}") from exc
-
-        text = out.decode("utf-8", "replace").strip()
-        if not text:
-            detail = err.decode("utf-8", "replace").strip()[:300]
-            raise AdapterError(f"lark-cli 无输出（{proc.returncode}）：{detail}")
-        return lark_result(text)
+        self.client.cli_path = self.cli_path
+        self.client.profile = self.profile
+        self.client.timeout = self._timeout
+        return await self.client.run(*args)
 
     async def list_messages(
         self, chat_id: str, *, page_size: int = 20, order: str = "desc"
@@ -598,25 +334,11 @@ class FeishuAdapter(Adapter):
         return chat_id
 
     def _card_arg(self, card: dict) -> tuple[str, Path]:
-        """卡片 JSON 交给 ``--content @file``，避免命令行长度与转义问题。
-
-        返回 ``(参数, 路径)``；调用方用完必须删文件（里面有卡片正文，
-        更新卡片的还带回调 token）。
-        """
-        path = Path(tempfile.gettempdir()) / f"sw-card-{uuid.uuid4().hex}.json"
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(card, ensure_ascii=False))
-        return f"@{path}", path
+        return card_arg(card)
 
     @staticmethod
     def _drop_file(path: Path | None) -> None:
-        if path is None:
-            return
-        try:
-            path.unlink()
-        except OSError:
-            pass
+        drop_file(path)
 
     async def download(self, media: Media) -> bytes:
         limit = self._max_download_bytes
@@ -779,15 +501,6 @@ class FeishuAdapter(Adapter):
             await self._drain_handling()
         return count
 
-    async def _drain_handling(self, timeout: float = 30.0) -> None:
-        pending = [t for t in self._handling if not t.done()]
-        if not pending:
-            return
-        with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
-            await asyncio.wait_for(
-                asyncio.gather(*pending, return_exceptions=True), timeout=timeout
-            )
-
     async def _drain_stderr(self, proc: asyncio.subprocess.Process) -> None:
         stderr = proc.stderr
         if stderr is None:
@@ -823,22 +536,7 @@ class FeishuAdapter(Adapter):
     async def _terminate(
         self, proc: asyncio.subprocess.Process | None
     ) -> None:
-        if proc is None:
-            return
-        if getattr(proc, "returncode", None) is not None:
-            return
-        with contextlib.suppress(ProcessLookupError):
-            proc.terminate()
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=3.0)
-        except asyncio.TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
-            # close(cancel) 时 wait() 会立刻抛 CancelledError，必须吞掉再等一次
-            with contextlib.suppress(Exception, asyncio.CancelledError):
-                await asyncio.shield(proc.wait())
-        except Exception:  # noqa: BLE001 - 进程可能已经消失
-            pass
+        await terminate_proc(proc)
 
     # ── poll transport ────────────────────────────────────
 

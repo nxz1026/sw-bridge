@@ -35,6 +35,10 @@ class LlmClient:
         self.temperature = temperature
         self.max_tokens = max_tokens
         self.timeout = timeout
+        self._client = httpx.AsyncClient(timeout=self.timeout)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
 
     @property
     def ready(self) -> bool:
@@ -57,8 +61,7 @@ class LlmClient:
             "Content-Type": "application/json",
         }
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.post(url, json=payload, headers=headers)
+            response = await self._client.post(url, json=payload, headers=headers)
         except httpx.HTTPError as exc:
             raise LlmError(f"请求 LLM 失败：{exc}") from exc
 
