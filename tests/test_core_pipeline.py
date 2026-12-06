@@ -524,3 +524,47 @@ async def test_handler_unknown_text_returns_help_card(tmp_path: Path) -> None:
     assert reply is not None
     assert reply.card is not None
     assert "帮助" in json.dumps(reply.card, ensure_ascii=False)
+
+
+class _DupUploader:
+    """第一次撞 DUPLICATE_BATCH，第二次（带 allow_duplicate）成功。"""
+
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    async def upload_photos(self, project, activity, files, shot_date, **kwargs):
+        self.calls.append({"project": project, "kwargs": dict(kwargs), "files": files})
+        if not kwargs.get("allow_duplicate"):
+            raise RuntimeError("SwApiError: [DUPLICATE_BATCH] 24 小时内已上传过同批次 (HTTP 409)")
+        return {"saved": 1, "skipped": 0, "paths": ["x.jpg"]}
+
+
+@run_async
+async def test_image_flow_retries_when_duplicate_batch(tmp_path):
+    uploader = _DupUploader()
+    flow = ImageFlow(ocr=FakeOcr("会议记录"), uploader=uploader)
+
+    reply = await flow.run(
+        b"img", shot_date="2026-12-07", project="惠民", activity="01-走访调研-第一期"
+    )
+
+    assert len(uploader.calls) == 2
+    assert uploader.calls[0]["kwargs"] == {}
+    assert uploader.calls[1]["kwargs"] == {"allow_duplicate": True}
+    assert reply.data["ok"] is True
+    assert "已入库" in reply.text
+
+
+@run_async
+async def test_image_flow_does_not_retry_other_errors(tmp_path):
+    class _Boom:
+        async def upload_photos(self, *a, **kw):
+            raise RuntimeError("SwApiError: [VALIDATION] 活动不存在 (HTTP 400)")
+
+    flow = ImageFlow(ocr=FakeOcr("会议记录"), uploader=_Boom())
+    try:
+        await flow.run(b"img", shot_date="2026-12-07", project="惠民", activity="x")
+    except RuntimeError as exc:
+        assert "VALIDATION" in str(exc)
+    else:  # pragma: no cover
+        raise AssertionError("应当抛出")

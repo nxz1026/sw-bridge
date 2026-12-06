@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
 import mimetypes
 import tempfile
 from pathlib import Path
@@ -17,6 +18,13 @@ from typing import Any
 
 from ..naming import make_photo_name
 from .models import Reply
+
+logger = logging.getLogger(__name__)
+
+# 服务端对「24 小时内同活动、同日期、同场景」的第二次上传会返 409 DUPLICATE_BATCH。
+# 桥接这边连续发图很常见（一次发三张），每张单发就会撞上；内容本身不同，
+# 所以撞上就带 allow_duplicate 重试一次——服务端仍会做同名/sha256 两层检查。
+DUPLICATE_CODE = "DUPLICATE_BATCH"
 
 
 def _content_type(filename: str) -> str:
@@ -28,6 +36,29 @@ async def _maybe_thread(func: Any, *args: Any) -> Any:
     if inspect.iscoroutinefunction(func):
         return await func(*args)
     return await asyncio.to_thread(func, *args)
+
+
+async def _upload_photos(
+    uploader: Any,
+    project: str,
+    activity: str,
+    files: list[tuple[str, bytes, str]],
+    shot_date: str,
+) -> Any:
+    """传图；撞 DUPLICATE_BATCH 时带 ``allow_duplicate`` 重试一次。"""
+    try:
+        return await _call(
+            uploader.upload_photos(project, activity, files, shot_date)
+        )
+    except Exception as exc:  # noqa: BLE001 - 只有去重码才重试，其余原样抛
+        if DUPLICATE_CODE not in str(exc):
+            raise
+        logger.info("撞上同批次去重，带 allow_duplicate 重试：%s", exc)
+        return await _call(
+            uploader.upload_photos(
+                project, activity, files, shot_date, allow_duplicate=True
+            )
+        )
 
 
 async def _call(value: Any) -> Any:
@@ -64,13 +95,12 @@ class ImageFlow:
                 f"活动：{activity}"
             )
 
-        result = await _call(
-            self.uploader.upload_photos(
-                project,
-                activity,
-                [(name, media_bytes, _content_type(name))],
-                shot_date,
-            )
+        result = await _upload_photos(
+            self.uploader,
+            project,
+            activity,
+            [(name, media_bytes, _content_type(name))],
+            shot_date,
         )
         return Reply(
             f"已入库：{name}\n"
