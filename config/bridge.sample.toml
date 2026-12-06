@@ -1,5 +1,5 @@
 # 桥接器配置样例。复制为 config/bridge.toml 后填写（该文件不入库）。
-# 每项都可以被同名环境变量覆盖，见 docs/机器人接口.md 第 7 节。
+# 每项都可以被同名环境变量覆盖，见 docs/机器人接口.md 第 5 节。
 
 [core]
 # 状态文件：会话上下文 + 各会话读取进度
@@ -17,9 +17,9 @@ token = ""
 
 [feishu]
 enabled = true
-# long = 事件长连接（实时，需要该应用没有别的事件订阅）
-# poll = 轮询（5 秒延迟，任何应用都能用）
-transport = "long"
+# long = 事件长连接（实时；要求该应用没有别的事件连接占着，否则报 online_instance_cnt=1）
+# poll = 轮询（5 秒延迟，任何应用都能用）——长连接灵了再改成 "long"
+transport = "poll"
 # lark-cli 的 profile 名。用独立应用时先执行：
 #   lark-cli profile add --name lark-bridge --app-id cli_xxx --app-secret-stdin
 profile = "lark-bridge"
