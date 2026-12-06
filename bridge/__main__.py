@@ -12,6 +12,8 @@ config   显示脱敏后的生效配置
 from __future__ import annotations
 
 import argparse
+import contextlib
+import signal
 import asyncio
 import logging
 import os
@@ -55,10 +57,19 @@ def _ocr() -> object:
     return OcrEngine()
 
 
+_CLIENTS: list = []
+
+
 def _uploader(cfg: Config):
+    """进程内复用同一个 httpx 客户端（能被统一关闭，也省连接池）。"""
     from bridge.sw_client import SocialWorkClient
 
-    return SocialWorkClient(base_url=cfg.sw.base_url, token=cfg.sw.token or None)
+    if not _CLIENTS or not isinstance(_CLIENTS[0], SocialWorkClient):
+        _CLIENTS.insert(
+            0,
+            SocialWorkClient(base_url=cfg.sw.base_url, token=cfg.sw.token or None),
+        )
+    return _CLIENTS[0]
 
 
 def build_adapters(cfg: Config, sessions: SessionStore, *, only: str | None = None):
@@ -164,6 +175,7 @@ def _make_handler(
 
 async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) -> int:
     sessions = _sessions(cfg)
+    clients: list = []
     adapters = build_adapters(cfg, sessions, only=only)
     if not adapters:
         logger.error("没有可启动的适配器，检查 config/bridge.toml")
@@ -187,11 +199,44 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
         return 0
 
     runner = Runner(adapters, handler, on_action)
+    stop = asyncio.Event()
+
+    def _on_signal() -> None:
+        logger.info("收到退出信号，正在停止适配器")
+        stop.set()
+
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError, ValueError):
+            loop.add_signal_handler(sig, _on_signal)
+
+    run_task = asyncio.create_task(runner.run())
+    stop_task = asyncio.create_task(stop.wait())
     try:
-        await runner.run()
+        done, _pending = await asyncio.wait(
+            {run_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+        )
     finally:
+        stop_task.cancel()
         await runner.stop()
+        run_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await run_task
+        await _close_clients(cfg)
     return 0
+
+
+async def _close_clients(cfg: Config) -> None:
+    """关掉进程里所有 httpx 连接池；不关会在 systemd 重启时留下半开连接。"""
+    for client in _CLIENTS:
+        aclose = getattr(client, "aclose", None)
+        if aclose is None:
+            continue
+        try:
+            await aclose()
+        except Exception as exc:  # noqa: BLE001 - 关闭失败不影响退出
+            logger.debug("关闭客户端失败：%s", exc)
+    _CLIENTS.clear()
 
 
 async def _cmd_notify(cfg: Config, *, adapter: str, chat: str, text: str) -> int:
@@ -278,7 +323,9 @@ def main(argv: list[str] | None = None) -> int:
         return asyncio.run(_cmd_bind(cfg, staff=args.staff, text=args.text))
     if args.cmd == "run":
         try:
-            return asyncio.run(_cmd_run(cfg, only=args.only, once=args.once, dry_run=args.dry_run))
+            return asyncio.run(
+                _cmd_run(cfg, only=args.only, once=args.once, dry_run=args.dry_run)
+            )
         except KeyboardInterrupt:
             logger.info("收到中断，退出")
             return 0

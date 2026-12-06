@@ -18,6 +18,7 @@ import contextlib
 from collections import deque
 import json
 import logging
+from collections import OrderedDict
 import os
 import re
 import tempfile
@@ -307,8 +308,13 @@ class FeishuAdapter(Adapter):
 
         # Media 只有 key，没有 message_id；下载时靠这里反查。
         self._card_proc: asyncio.subprocess.Process | None = None
-        self._media_messages: dict[str, str] = {}
-        self._message_chats: dict[str, str] = {}
+        # 两个反查表只服务「最近处理的那批消息」，给个上限防止长驻进程涨内存
+        self._media_messages: OrderedDict[str, str] = OrderedDict()
+        self._message_chats: OrderedDict[str, str] = OrderedDict()
+        self._map_limit = 500
+        self._handling: set[asyncio.Task] = set()
+        self._handle_sem = asyncio.Semaphore(3)
+        self._max_download_bytes = 50 * 1024 * 1024
         self._memory_positions: dict[str, int] = {}
         #: 最近几行 lark-cli stderr，子进程秒退时用来定位原因
         self._stderr_tail: deque[str] = deque(maxlen=40)
@@ -444,7 +450,18 @@ class FeishuAdapter(Adapter):
                 drain.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await drain
+            # 事件流结束（测试的假流、或 lark-cli 退出）时，把在跑的消息处理收干净
+            await self._drain_handling()
         return count
+
+    async def _drain_handling(self, timeout: float = 30.0) -> None:
+        pending = [t for t in self._handling if not t.done()]
+        if not pending:
+            return
+        with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
+            await asyncio.wait_for(
+                asyncio.gather(*pending, return_exceptions=True), timeout=timeout
+            )
 
     def _card_event_to_action(self, data: dict[str, Any]) -> ActionEvent | None:
         raw_value = data.get("action_value") or ""
@@ -602,6 +619,12 @@ class FeishuAdapter(Adapter):
             pass
 
     async def download(self, media: Media) -> bytes:
+        limit = self._max_download_bytes
+        if media.size and media.size > limit:
+            raise AdapterError(
+                f"文件 {media.name or media.key} 有 {media.size / 1048576:.1f} MB，"
+                f"超过 {limit // 1048576} MB 上限"
+            )
         message_id = self._media_messages.get(media.key)
         if not message_id:
             raise AdapterError(f"缺少 {media.key} 对应的 message_id，无法下载")
@@ -617,6 +640,12 @@ class FeishuAdapter(Adapter):
             )
             if not dest.is_file():
                 raise AdapterError(f"下载 {media.key} 后没有生成文件")
+            size = dest.stat().st_size
+            if size > limit:
+                raise AdapterError(
+                    f"下载 {media.key} 得到 {size / 1048576:.1f} MB，"
+                    f"超过 {limit // 1048576} MB 上限"
+                )
             data = dest.read_bytes()
         if not data:
             raise AdapterError(f"下载 {media.key} 得到空文件")
@@ -654,6 +683,10 @@ class FeishuAdapter(Adapter):
     async def stop(self) -> None:
         self._stopping = True
         self._stop_event.set()
+        for task in list(self._handling):
+            task.cancel()
+        if self._handling:
+            await asyncio.gather(*self._handling, return_exceptions=True)
         for proc in (self._proc, self._card_proc):
             if proc is not None:
                 await self._terminate(proc)
@@ -734,14 +767,26 @@ class FeishuAdapter(Adapter):
                 message = event_to_message(event)
                 if message is None or not self._accept(message):
                     continue
-                await self._handle(message, handler)
+                # 不能让一条慢上传（OCR + 300s 超时）挡住后续事件
+                self._spawn_handle(message, handler)
                 count += 1
         finally:
             if drain is not None:
                 drain.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await drain
+            # 事件流结束（测试的假流、或 lark-cli 退出）时，把在跑的消息处理收干净
+            await self._drain_handling()
         return count
+
+    async def _drain_handling(self, timeout: float = 30.0) -> None:
+        pending = [t for t in self._handling if not t.done()]
+        if not pending:
+            return
+        with contextlib.suppress(asyncio.TimeoutError, asyncio.CancelledError):
+            await asyncio.wait_for(
+                asyncio.gather(*pending, return_exceptions=True), timeout=timeout
+            )
 
     async def _drain_stderr(self, proc: asyncio.subprocess.Process) -> None:
         stderr = proc.stderr
@@ -789,8 +834,9 @@ class FeishuAdapter(Adapter):
         except asyncio.TimeoutError:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
-            with contextlib.suppress(Exception):
-                await proc.wait()
+            # close(cancel) 时 wait() 会立刻抛 CancelledError，必须吞掉再等一次
+            with contextlib.suppress(Exception, asyncio.CancelledError):
+                await asyncio.shield(proc.wait())
         except Exception:  # noqa: BLE001 - 进程可能已经消失
             pass
 
@@ -861,17 +907,47 @@ class FeishuAdapter(Adapter):
             return False
         return True
 
+    def _remember(self, table: OrderedDict[str, str], key: str, value: str) -> None:
+        """写反查表并淘汰最旧的一条。"""
+        table[key] = value
+        table.move_to_end(key)
+        while len(table) > self._map_limit:
+            table.popitem(last=False)
+
+    def _spawn_handle(
+        self, message: InboundMessage, handler: MessageHandler
+    ) -> None:
+        """并发处理消息；并发度由 ``_handle_sem`` 兜底，读循环不等慢上传。"""
+        task = asyncio.create_task(self._handle(message, handler))
+        self._handling.add(task)
+        task.add_done_callback(self._handling.discard)
+        task.add_done_callback(self._log_task_error)
+
+    @staticmethod
+    def _log_task_error(task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            log.error("处理消息任务失败：%s", exc, exc_info=exc)
+
     async def _handle(
         self, message: InboundMessage, handler: MessageHandler
     ) -> None:
         if not self._accept(message):
             return
+        async with self._handle_sem:
+            await self._handle_locked(message, handler)
+
+    async def _handle_locked(
+        self, message: InboundMessage, handler: MessageHandler
+    ) -> None:
         try:
             await self._enrich_media(message)
         except Exception:  # noqa: BLE001 - 补媒体失败也要把消息交给核心
             log.exception("补全消息 %s 的媒体信息失败", message.message_id)
 
-        self._message_chats[message.message_id] = message.chat_id
+        self._remember(self._message_chats, message.message_id, message.chat_id)
         log.info(
             "收到消息 chat=%s type=%s sender=%s media=%d text=%r",
             message.chat_id,
@@ -881,7 +957,7 @@ class FeishuAdapter(Adapter):
             (message.text or "")[:40],
         )
         for media in message.media:
-            self._media_messages[media.key] = message.message_id
+            self._remember(self._media_messages, media.key, message.message_id)
 
         try:
             reply = await handler(message)

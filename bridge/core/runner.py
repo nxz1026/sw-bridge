@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+import os
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any, Awaitable, Callable
 
 from ..adapters.base import Adapter, MessageHandler
@@ -21,8 +23,20 @@ logger = logging.getLogger(__name__)
 Downloader = Callable[[str, Media], Awaitable[bytes] | bytes]
 
 
+DEFAULT_TZ = "Asia/Shanghai"
+
+
 def _today() -> str:
-    return datetime.now().strftime("%Y-%m-%d")
+    """业务时区的今天（默认 Asia/Shanghai，可用 ``BRIDGE_TZ`` 覆盖）。
+
+    服务器跑在 UTC：北京时间 00:00–08:00 时 UTC 还是昨天，
+    照片会被记到前一天的活动相册里，所以不能直接用本机时区。
+    """
+    try:
+        zone = ZoneInfo(os.environ.get("BRIDGE_TZ", DEFAULT_TZ))
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = timezone.utc
+    return datetime.now(zone).strftime("%Y-%m-%d")
 
 
 def _status_reply(session: Any, *, note: str | None = None) -> Reply:
@@ -104,8 +118,13 @@ def build_handler(
     async def handle(msg: InboundMessage) -> Reply | None:
         try:
             session = sessions.get(msg.adapter, msg.chat_id)
+            # 项目一旦在会话里选过，活动就以会话为准——哪怕它是空串
+            # （点项目会刻意清空活动，防止照片串到旧活动目录）。
             project = session.project or default_project
-            activity = session.activity or default_activity
+            if session.project:
+                activity = session.activity
+            else:
+                activity = session.activity or default_activity
 
             if msg.media:
                 return await _handle_media(
