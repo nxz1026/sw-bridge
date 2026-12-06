@@ -20,6 +20,7 @@ import json
 import logging
 import re
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -305,6 +306,7 @@ class FeishuAdapter(Adapter):
 
         # Media 只有 key，没有 message_id；下载时靠这里反查。
         self._media_messages: dict[str, str] = {}
+        self._message_chats: dict[str, str] = {}
         self._memory_positions: dict[str, int] = {}
         #: 最近几行 lark-cli stderr，子进程秒退时用来定位原因
         self._stderr_tail: deque[str] = deque(maxlen=40)
@@ -366,6 +368,13 @@ class FeishuAdapter(Adapter):
         )
 
     async def _reply(self, message_id: str, reply: Reply) -> None:
+        if reply.card is not None:
+            try:
+                await self.send_card_to_message(message_id, reply.card)
+                return
+            except AdapterError as exc:
+                log.warning("发卡片失败，退回文本：%s", exc)
+
         await self.run(
             "im", "+messages-reply",
             "--as", "bot",
@@ -390,6 +399,37 @@ class FeishuAdapter(Adapter):
             "--chat-id", chat_id,
             "--markdown", text,
         )
+
+    async def send_card(self, chat_id: str, card: dict) -> None:
+        await self.run(
+            "im", "+messages-send",
+            "--as", "bot",
+            "--chat-id", chat_id,
+            "--msg-type", "interactive",
+            "--content", self._card_arg(card),
+        )
+
+    async def send_card_to_message(self, message_id: str, card: dict) -> None:
+        """卡片不支持 ``--reply-to``，直接按会话发送后再引用原消息。"""
+        await self.run(
+            "im", "+messages-send",
+            "--as", "bot",
+            "--chat-id", self._chat_of(message_id),
+            "--msg-type", "interactive",
+            "--content", self._card_arg(card),
+        )
+
+    def _chat_of(self, message_id: str) -> str:
+        chat_id = self._message_chats.get(message_id)
+        if not chat_id:
+            raise AdapterError(f"不知道消息 {message_id} 属于哪个会话")
+        return chat_id
+
+    def _card_arg(self, card: dict) -> str:
+        """卡片 JSON 交给 ``--content @file``，避免命令行长度与转义问题。"""
+        path = Path(tempfile.gettempdir()) / f"sw-card-{uuid.uuid4().hex}.json"
+        path.write_text(json.dumps(card, ensure_ascii=False), encoding="utf-8")
+        return f"@{path}"
 
     async def download(self, media: Media) -> bytes:
         message_id = self._media_messages.get(media.key)
@@ -645,6 +685,15 @@ class FeishuAdapter(Adapter):
         except Exception:  # noqa: BLE001 - 补媒体失败也要把消息交给核心
             log.exception("补全消息 %s 的媒体信息失败", message.message_id)
 
+        self._message_chats[message.message_id] = message.chat_id
+        log.info(
+            "收到消息 chat=%s type=%s sender=%s media=%d text=%r",
+            message.chat_id,
+            message.chat_type,
+            message.sender_id,
+            len(message.media),
+            (message.text or "")[:40],
+        )
         for media in message.media:
             self._media_messages[media.key] = message.message_id
 

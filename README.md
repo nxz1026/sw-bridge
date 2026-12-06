@@ -36,7 +36,7 @@ config/
   bridge.env         只放 token（gitignore）
 deploy/systemd/      systemd 单元
 docs/                 方案、重构设计、机器人接口
-tests/                124 条，全部离线
+tests/                133 条，全部离线
 ```
 
 **为什么这样切**：新增一种 IM 时只写 `adapters/xxx.py`（实现 `start/stop/send_text/send_markdown/download`），OCR、改名、入库、会话上下文、重启退避全部复用。反过来，改业务只动 `core/`，不用碰任何 IM SDK。

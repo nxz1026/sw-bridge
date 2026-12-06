@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Awaitable, Callable
 
 from ..adapters.base import Adapter, MessageHandler
-from . import commands
+from . import cards, commands
 from .models import InboundMessage, Media, Reply
 from .pipeline import FileFlow, ImageFlow
 from .sessions import SessionStore
@@ -23,6 +23,44 @@ Downloader = Callable[[str, Media], Awaitable[bytes] | bytes]
 
 def _today() -> str:
     return datetime.now().strftime("%Y-%m-%d")
+
+
+def _status_reply(session: Any, *, note: str | None = None) -> Reply:
+    project, activity = session.project, session.activity
+    text = (note + "\n\n" if note else "") + commands.render_status(session)
+    return Reply(
+        text,
+        card=cards.status_card(project=project, activity=activity),
+    )
+
+
+def _upload_reply(reply: Reply) -> Reply:
+    """把流水线结果补成卡片；流水线没给结构化结果时原样返回。"""
+    data = reply.data or {}
+    if not data.get("kind"):
+        return reply
+
+    result = data.get("result") or {}
+    paths = result.get("paths") or []
+    saved = result.get("saved")
+    skipped = bool(result.get("skipped")) and not saved
+    path = paths[0] if paths and isinstance(paths[0], str) else None
+
+    return Reply(
+        reply.text,
+        card=cards.upload_card(
+            ok=bool(data.get("ok")) and not skipped,
+            skipped=skipped,
+            media_kind=data.get("kind"),
+            file_name=data.get("file_name"),
+            renamed=data.get("renamed"),
+            project=data.get("project") or "",
+            activity=data.get("activity"),
+            path=path,
+            batch=result.get("batch_id") or result.get("batch"),
+        ),
+        data=data,
+    )
 
 
 def _media_downloader(
@@ -80,28 +118,32 @@ def build_handler(
 
             command = commands.parse(msg.text or "")
             if command is None:
-                return Reply("没看懂这条消息。\n\n" + commands.render_help())
+                return Reply(
+                    "没看懂这条消息。\n\n" + commands.render_help(),
+                    card=cards.help_card(),
+                )
 
             if command.kind == "set_project":
                 session = sessions.set_project(
                     msg.adapter, msg.chat_id, command.value or ""
                 )
-                return Reply(
-                    f"项目已设为：{command.value}\n\n" + commands.render_status(session)
+                return _status_reply(
+                    session, note=f"项目已设为：{command.value}"
                 )
             if command.kind == "set_activity":
                 session = sessions.set_activity(
                     msg.adapter, msg.chat_id, command.value or ""
                 )
-                return Reply(
-                    f"活动已设为：{command.value}\n\n" + commands.render_status(session)
+                return _status_reply(
+                    session, note=f"活动已设为：{command.value}"
                 )
             if command.kind == "status":
-                return Reply(commands.render_status(session))
-            return Reply(commands.render_help())
+                return _status_reply(session)
+            return Reply(commands.render_help(), card=cards.help_card())
         except Exception as exc:  # noqa: BLE001 - 契约要求永不抛
             logger.exception("处理消息失败：%s", msg.message_id)
-            return Reply(f"处理失败：{type(exc).__name__}: {exc}")
+            message = f"{type(exc).__name__}: {exc}"
+            return Reply(f"处理失败：{message}", card=cards.error_card(message=message))
 
     return handle
 
@@ -117,14 +159,22 @@ async def _handle_media(
     download: Downloader | None,
 ) -> Reply:
     getter = _media_downloader(msg, download)
-    parts: list[str] = []
+    replies: list[Reply] = []
 
     for media in msg.media:
         data = await _resolve(getter(media))
         if media.kind == "image":
             if not project or not activity:
-                parts.append(
-                    "还没选好归属，图片不能入库。\n\n" + commands.render_status(session)
+                replies.append(
+                    Reply(
+                        "还没选好归属，图片不能入库。\n\n"
+                        + commands.render_status(session),
+                        card=cards.problem_card(
+                            title="还不能入库",
+                            message="图片需要项目和活动都选好才会入库。",
+                            hint="发送 `项目 <名称>`、`活动 <名称>` 选定后再发。",
+                        ),
+                    )
                 )
                 continue
             reply = await image_flow.run(
@@ -135,8 +185,16 @@ async def _handle_media(
             )
         else:
             if not project:
-                parts.append(
-                    "还没选项目，文档不能入库。\n\n" + commands.render_status(session)
+                replies.append(
+                    Reply(
+                        "还没选项目，文档不能入库。\n\n"
+                        + commands.render_status(session),
+                        card=cards.problem_card(
+                            title="还不能入库",
+                            message="文档归档需要先选项目。",
+                            hint="发送 `项目 <名称>` 选定后再发。",
+                        ),
+                    )
                 )
                 continue
             reply = await file_flow.run(
@@ -145,9 +203,31 @@ async def _handle_media(
                 project=project,
                 activity=activity,
             )
-        parts.append(reply.text)
+        replies.append(reply)
 
-    return Reply("\n\n".join(parts))
+    text = "\n\n".join(r.text for r in replies)
+    if len(replies) == 1:
+        single = _upload_reply(replies[0])
+        single.text = text
+        return single
+    if replies and all(r.card for r in replies):
+        return Reply(text, card=_multi_card(replies))
+    return Reply(text)
+
+
+def _multi_card(replies: list[Reply]) -> dict[str, Any]:
+    """一次发多张图/多个文件时，汇总成一张卡片。"""
+    lines = [f"• {r.data.get('renamed') or r.data.get('file_name') or '文件'}" for r in replies]
+    first = replies[0]
+    return cards.upload_card(
+        ok=all(bool(r.data.get("ok")) for r in replies),
+        media_kind=first.data.get("kind") or "image",
+        file_name=f"共 {len(replies)} 个",
+        renamed=None,
+        project=first.data.get("project") or "",
+        activity=first.data.get("activity"),
+        detail="\n".join(lines),
+    )
 
 
 class Runner:

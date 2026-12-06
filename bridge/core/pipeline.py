@@ -56,7 +56,7 @@ class ImageFlow:
                 f"活动：{activity}"
             )
 
-        await _call(
+        result = await _call(
             self.uploader.upload_photos(
                 project,
                 activity,
@@ -68,7 +68,16 @@ class ImageFlow:
             f"已入库：{name}\n"
             f"识别文字：{preview}\n"
             f"项目：{project}\n"
-            f"活动：{activity}"
+            f"活动：{activity}",
+            data={
+                "ok": True,
+                "kind": "image",
+                "renamed": name,
+                "preview": preview,
+                "project": project,
+                "activity": activity,
+                "result": result if isinstance(result, dict) else {},
+            },
         )
 
 
@@ -115,16 +124,26 @@ class FileFlow:
             path = Path(tmp) / name
             path.write_bytes(data)
             if activity:
-                await _call(
+                result = await _call(
                     self.uploader.upload_activity_file(
                         project, activity, str(path)
                     )
                 )
             else:
-                await _call(self.uploader.upload_project_file(project, str(path)))
+                result = await _call(
+                    self.uploader.upload_project_file(project, str(path))
+                )
 
         return Reply(
             f"文档已入库：{name}\n"
             f"项目：{project}\n"
-            f"活动：{activity or '（项目根）'}"
+            f"活动：{activity or '（项目根）'}",
+            data={
+                "ok": True,
+                "kind": "file",
+                "file_name": name,
+                "project": project,
+                "activity": activity,
+                "result": result if isinstance(result, dict) else {},
+            },
         )

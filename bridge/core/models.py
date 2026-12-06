@@ -50,7 +50,12 @@ class Reply:
     """要回给用户的内容。
 
     markdown=False 时适配器应退化成纯文本发送。
+    ``card`` 是平台相关卡片结构（飞书见 ``core/cards.py``），
+    为 None 时按 ``text`` 发；适配器发卡片失败要退化成 ``text``。
+    ``data`` 放结构化结果，供卡片渲染与测试断言，不直接发给用户。
     """
 
     text: str
     markdown: bool = True
+    card: dict[str, Any] | None = None
+    data: dict[str, Any] = field(default_factory=dict)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import functools
 from pathlib import Path
 
@@ -462,3 +463,60 @@ async def test_runner_stop_is_idempotent(tmp_path: Path) -> None:
     await runner.stop()
 
     assert adapter.stopped
+
+
+# ---------------------------------------------------------------------------
+# 回复卡片（核心给 card，适配器负责发；失败退回 text）
+# ---------------------------------------------------------------------------
+
+
+@run_async
+async def test_handler_status_returns_card(tmp_path: Path) -> None:
+    handler = _handler(_store(tmp_path, project="花都", activity="走访"))
+
+    reply = await handler(_msg("状态"))
+
+    assert reply is not None
+    assert reply.card is not None
+    assert reply.card["schema"] == "2.0"
+    assert "花都" in json.dumps(reply.card, ensure_ascii=False)
+    assert reply.text  # 必须有文本兜底
+
+
+@run_async
+async def test_handler_upload_returns_card_with_result(tmp_path: Path) -> None:
+    handler = _handler(_store(tmp_path), download=lambda adapter, media: b"jpeg")
+
+    reply = await handler(_msg(media=[Media(kind="image", key="img_1")]))
+
+    assert reply is not None
+    assert reply.card is not None
+    assert reply.data["kind"] == "image"
+    assert reply.data["ok"] is True
+    assert reply.data["renamed"].endswith(".jpg")
+
+
+@run_async
+async def test_handler_missing_activity_returns_problem_card(tmp_path: Path) -> None:
+    handler = _handler(
+        _store(tmp_path, project="花都", activity=None),
+        download=lambda adapter, media: b"jpeg",
+    )
+
+    reply = await handler(_msg(media=[Media(kind="image", key="img_1")]))
+
+    assert reply is not None
+    assert reply.card is not None
+    assert "还不能入库" in json.dumps(reply.card, ensure_ascii=False)
+    assert "还没选好归属" in reply.text
+
+
+@run_async
+async def test_handler_unknown_text_returns_help_card(tmp_path: Path) -> None:
+    handler = _handler(_store(tmp_path))
+
+    reply = await handler(_msg("今天天气不错"))
+
+    assert reply is not None
+    assert reply.card is not None
+    assert "帮助" in json.dumps(reply.card, ensure_ascii=False)

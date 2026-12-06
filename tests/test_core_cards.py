@@ -1,0 +1,93 @@
+"""卡片构造器测试：只验证结构合法，不联网。
+
+要点（都是实测踩出来的）：
+  - 卡片 2.0 不支持 ``action`` 容器与 ``note``/``plain_text`` 元素
+  - 每张卡片都必须带 ``schema: "2.0"``
+"""
+
+from __future__ import annotations
+
+import json
+
+from bridge.core import cards
+
+
+def _walk(node):
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _walk(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _walk(item)
+
+
+def _tags(card: dict) -> set[str]:
+    return {n["tag"] for n in _walk(card) if isinstance(n.get("tag"), str)}
+
+
+def _assert_card(card: dict) -> None:
+    assert card["schema"] == "2.0"
+    elements = card["body"]["elements"]
+    assert elements
+    # 正文元素不能出现 2.0 已移除的标签（header 里的 plain_text 是合法的）
+    body_tags = _tags(elements)
+    assert "action" not in body_tags, "2.0 不支持 action 容器"
+    assert "note" not in body_tags, "2.0 不支持 note"
+    assert "plain_text" not in body_tags, "2.0 正文不用 plain_text"
+    json.dumps(card, ensure_ascii=False)  # 必须可序列化
+
+
+def test_status_card_without_context() -> None:
+    card = cards.status_card(project=None, activity=None, footer=["提示"])
+
+    _assert_card(card)
+    body = json.dumps(card, ensure_ascii=False)
+    assert "未选择" in body
+
+
+def test_status_card_with_pending() -> None:
+    card = cards.status_card(project="花都", activity=None, pending="还差活动")
+
+    _assert_card(card)
+    assert "还差活动" in json.dumps(card, ensure_ascii=False)
+
+
+def test_upload_card_ok_and_skipped_colors() -> None:
+    ok = cards.upload_card(
+        ok=True, media_kind="image", file_name=None, renamed="2026-12-06_家访.jpg",
+        project="花都", activity="走访", path="11-活动照片资料/001.jpg", batch="b-1",
+    )
+    skipped = cards.upload_card(
+        ok=False, skipped=True, media_kind="image", file_name=None, renamed="x.jpg",
+        project="花都", activity="走访",
+    )
+    failed = cards.upload_card(
+        ok=False, media_kind="file", file_name="报告.pdf", renamed=None,
+        project="花都", activity=None,
+    )
+
+    for card in (ok, skipped, failed):
+        _assert_card(card)
+    assert ok["header"]["template"] == cards.GREEN
+    assert skipped["header"]["template"] == cards.GREY
+    assert failed["header"]["template"] == cards.RED
+
+
+def test_upload_card_multi_detail() -> None:
+    card = cards.upload_card(
+        ok=True, media_kind="image", file_name="共 3 个", renamed=None,
+        project="花都", activity="走访", detail="• a.jpg\n• b.jpg",
+    )
+
+    _assert_card(card)
+    assert "共 3 个" in json.dumps(card, ensure_ascii=False)
+
+
+def test_problem_error_help_cards() -> None:
+    for card in (
+        cards.problem_card(title="还不能入库", message="缺活动", hint="发送 `活动 X`"),
+        cards.error_card(message="SwApiError: 409"),
+        cards.help_card(),
+    ):
+        _assert_card(card)
