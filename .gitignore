@@ -19,3 +19,4 @@ miniprogram/project.private.config.json
 
 # 桥接服务密钥（本地，不入库）
 .env.bridge
+.env.feishu

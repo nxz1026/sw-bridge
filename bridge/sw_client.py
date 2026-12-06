@@ -149,7 +149,16 @@ class SocialWorkClient:
         transport: httpx.AsyncBaseTransport | None = None,
         config_path: str | os.PathLike[str] | None = None,
     ) -> None:
-        self.config = config if config is not None else load_config(config_path)
+        if config is not None:
+            self.config = config
+        else:
+            try:
+                self.config = load_config(config_path)
+            except ConfigError:
+                # 显式给了 base_url 与 token 时，配置文件只是可选覆盖（机器人场景常见）
+                if base_url is None or token is None:
+                    raise
+                self.config = BridgeConfig()
 
         self.base_url = normalize_base_url(base_url or self.config.base_url)
 
