@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections import deque
 import json
 import logging
 import re
@@ -305,6 +306,8 @@ class FeishuAdapter(Adapter):
         # Media 只有 key，没有 message_id；下载时靠这里反查。
         self._media_messages: dict[str, str] = {}
         self._memory_positions: dict[str, int] = {}
+        #: 最近几行 lark-cli stderr，子进程秒退时用来定位原因
+        self._stderr_tail: deque[str] = deque(maxlen=40)
 
     # ── lark-cli ──────────────────────────────────────────
 
@@ -313,7 +316,9 @@ class FeishuAdapter(Adapter):
         if self.profile:
             cmd += ["--profile", self.profile]
         cmd += list(args)
-        cmd.append("--json")
+        # `event consume` 原生输出 NDJSON，不接受 --json，加了会直接退出
+        if args and args[0] != "event":
+            cmd.append("--json")
         return cmd
 
     async def run(self, *args: str) -> dict:
@@ -466,6 +471,7 @@ class FeishuAdapter(Adapter):
 
             if self._stopping:
                 break
+            self._log_exit_reason()
             log.warning("飞书事件长连接已断开，%.0fs 后重连", delay)
             await self._sleep(delay)
             delay = min(delay * 2, MAX_BACKOFF)
@@ -518,7 +524,30 @@ class FeishuAdapter(Adapter):
         async for raw in stderr:
             line = raw.decode("utf-8", "replace").strip()
             if line:
+                self._stderr_tail.append(line)
                 log.debug("lark-cli event: %s", line)
+
+    def _log_exit_reason(self) -> None:
+        """子进程秒退时，把它 stderr 里真正说明原因的行提到 WARNING。
+
+        整段 JSON 里最有用的只有 error.message 和 [event] 开头的进度行，
+        剩下的是 _notice 里的版本更新提示，原样打出来反而遮住原因。
+        """
+        if not self._stderr_tail:
+            return
+        lines = list(self._stderr_tail)
+        self._stderr_tail.clear()
+        picked = [
+            ln
+            for ln in lines
+            if ln.startswith("[event]")
+            or '"message"' in ln
+            or '"subtype"' in ln
+            or '"hint"' in ln
+        ]
+        if not picked:
+            picked = lines[:4]
+        log.warning("lark-cli event 退出原因：%s", " | ".join(picked)[:600])
 
     async def _terminate(
         self, proc: asyncio.subprocess.Process | None
