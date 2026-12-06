@@ -20,6 +20,8 @@ bridge/
     models.py          Media / InboundMessage / Reply
     sessions.py        会话上下文 + 读取断点
     commands.py        项目 / 活动 / 状态 / 帮助 / 选择
+    library.py         统计快照（项目/活动/材料齐备计数）
+    rag.py             库内问答：检索证据 + LLM 合成
     actions.py         卡片点选（Catalog + 回调处理）
     cards.py           飞书卡片 2.0 构造器
     pipeline.py        图片流（OCR→改名→入库）、文件流
@@ -64,6 +66,9 @@ journalctl --user -u sw-bridge.service -f
 ```
 
 常驻服务已在 portal 的 systemd 面板里可见（来源标注 `sw-bridge`）。
+
+**库内问答**：直接问「惠民项目哪个活动缺得最多？」这类统计问题，走统计快照 + 文档片段 + LLM，
+详见 [docs/机器人接口.md](docs/机器人接口.md#11-库内问答rag)。
 
 当前线上状态：
 

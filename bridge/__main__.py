@@ -106,8 +106,39 @@ def build_adapters(cfg: Config, sessions: SessionStore, *, only: str | None = No
     return adapters
 
 
+def _make_asker(cfg: Config):
+    """组装库内问答：统计快照 + 文本检索 + LLM。缺 key 时返回 None（只上手输命令）。"""
+    if not cfg.llm.api_key:
+        logger.warning("未配置 llm.api_key，库内问答关闭（可用 LLM_API_KEY 提供）")
+        return None
+
+    from bridge.core.library import Library
+    from bridge.core.rag import Answerer, Retriever
+    from bridge.llm import LlmClient
+
+    sw = _uploader(cfg)
+    library = Library(
+        sw, cache_path=str(Path(cfg.core.state_path).expanduser().parent / "library.json")
+    )
+    llm = LlmClient(
+        base_url=cfg.llm.base_url,
+        model=cfg.llm.model,
+        api_key=cfg.llm.api_key,
+        temperature=cfg.llm.temperature,
+        max_tokens=cfg.llm.max_tokens,
+        timeout=cfg.llm.timeout,
+    )
+    return Answerer(llm, Retriever(sw, library))
+
+
 def _make_handler(
-    cfg: Config, sessions: SessionStore, adapters, *, dry_run: bool = False, catalog=None
+    cfg: Config,
+    sessions: SessionStore,
+    adapters,
+    *,
+    dry_run: bool = False,
+    catalog=None,
+    asker=None,
 ):
     """把「按名字找适配器下载」注入给核心，核心因此不依赖具体适配器。"""
     by_name = {a.name: a for a in adapters}
@@ -127,6 +158,7 @@ def _make_handler(
         dry_run=dry_run,
         download=download,
         catalog=catalog,
+        asker=asker,
     )
 
 
@@ -138,7 +170,10 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
         return 2
 
     catalog = Catalog(_uploader(cfg))
-    handler = _make_handler(cfg, sessions, adapters, dry_run=dry_run, catalog=catalog)
+    asker = _make_asker(cfg)
+    handler = _make_handler(
+        cfg, sessions, adapters, dry_run=dry_run, catalog=catalog, asker=asker
+    )
     on_action = build_action_handler(sessions=sessions, catalog=catalog)
     logger.info("适配器：%s", ", ".join(a.name for a in adapters))
 

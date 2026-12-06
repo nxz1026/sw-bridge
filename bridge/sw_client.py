@@ -249,6 +249,35 @@ class SocialWorkClient:
                     names.append(str(name))
         return names
 
+    async def activity_detail(self, project: str, activity: str) -> dict[str, Any]:
+        """活动详情：``files`` / ``dirs`` / ``status`` / ``check``（材料齐备核对）。"""
+        seg_p, seg_a = quote(project, safe=""), quote(activity, safe="")
+        return await self._request(
+            "GET", f"/api/projects/{seg_p}/activities/{seg_a}"
+        )
+
+    async def photos(self, project: str, activity: str) -> list[dict[str, Any]]:
+        """活动照片清单（含缩略图 data URI，注意体积）。"""
+        seg_p, seg_a = quote(project, safe=""), quote(activity, safe="")
+        data = await self._request(
+            "GET", f"/api/projects/{seg_p}/activities/{seg_a}/photos"
+        )
+        return data if isinstance(data, list) else []
+
+    async def download(
+        self, project: str, activity: str, path: str
+    ) -> bytes:
+        """下载活动内的单个文件（``path`` 相对活动目录）。"""
+        seg_p, seg_a = quote(project, safe=""), quote(activity, safe="")
+        url = f"{self.base_url}/api/projects/{seg_p}/activities/{seg_a}/download"
+        try:
+            response = await self._client.request("GET", url, params={"path": path})
+        except httpx.HTTPError as exc:
+            raise SwApiError("HTTP_ERROR", f"下载失败：{exc}", hint=url) from exc
+        if response.status_code >= 400:
+            raise _error_from_response(response)
+        return response.content
+
     async def precheck(
         self,
         project: str,

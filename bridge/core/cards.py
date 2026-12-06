@@ -178,6 +178,22 @@ def error_card(*, title: str = "处理失败", message: str) -> Card:
     return card(title=title, body=body, template=RED)
 
 
+def answer_card(
+    *,
+    title: str,
+    text: str,
+    footer: Iterable[str] = ("继续问我：统计口径、缺项、某个活动做了什么",),
+    template: str = BLUE,
+) -> Card:
+    """问答卡片：正文 markdown + 「切换项目/活动」入口。"""
+    elements: list[Card] = [_md(text.strip() or "（空回答）")]
+    rows = _button_rows(
+        [("切换项目 / 活动", {"act": "menu", "name": ""}, False)], per_row=1
+    )
+    elements += rows
+    return card(title=title, body=elements, template=template, footer=footer)
+
+
 def help_card() -> Card:
     body = [
         _md(

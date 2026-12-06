@@ -21,6 +21,8 @@ from typing import Any, Mapping
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = REPO_ROOT / "config" / "bridge.toml"
 DEFAULT_STATE_PATH = "~/.cache/sw-bridge/state.json"
+DEFAULT_LLM_BASE_URL = "https://api.longcat.chat/openai/v1"
+DEFAULT_LLM_MODEL = "LongCat-2.5"
 DEFAULT_BASE_URL = "http://127.0.0.1:8001"
 DEFAULT_TIMEOUT = 300.0
 DEFAULT_TOKEN_ENV = "SW_ADMIN_TOKEN"
@@ -74,12 +76,25 @@ class WecomConfig:
 
 
 @dataclass
+class LlmConfig:
+    """问答用的 OpenAI 兼容端点；留空则 RAG 功能关闭。"""
+
+    base_url: str = DEFAULT_LLM_BASE_URL
+    model: str = DEFAULT_LLM_MODEL
+    api_key: str = ""
+    temperature: float = 0.2
+    max_tokens: int = 3000
+    timeout: float = 60.0
+
+
+@dataclass
 class Config:
     core: CoreConfig = field(default_factory=CoreConfig)
     sw: SwConfig = field(default_factory=SwConfig)
     feishu: FeishuConfig = field(default_factory=FeishuConfig)
     dingtalk: DingTalkConfig = field(default_factory=DingTalkConfig)
     wecom: WecomConfig = field(default_factory=WecomConfig)
+    llm: LlmConfig = field(default_factory=LlmConfig)
 
 
 # ---------------------------------------------------------------------------
@@ -107,6 +122,22 @@ def _read_toml(path: Path) -> dict[str, Any]:
         print(f"[config] 读取配置失败，改用默认值：{path}：{exc}", file=sys.stderr)
         return {}
     return raw if isinstance(raw, dict) else {}
+
+
+def _number(raw: Mapping[str, Any], key: str, default: float) -> float:
+    value = raw.get(key, default)
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _integer(raw: Mapping[str, Any], key: str, default: int) -> int:
+    value = raw.get(key, default)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def _section(raw: Mapping[str, Any], name: str) -> Mapping[str, Any]:
@@ -151,6 +182,7 @@ def load(path: str | None = None) -> Config:
     feishu_raw = _section(raw, "feishu")
     dingtalk_raw = _section(raw, "dingtalk")
     wecom_raw = _section(raw, "wecom")
+    llm_raw = _section(raw, "llm")
 
     state_path = _text(core_raw, "state_path", "BRIDGE_STATE", DEFAULT_STATE_PATH)
     if state_path:
@@ -186,8 +218,18 @@ def load(path: str | None = None) -> Config:
         default_notify_chat=_text(dingtalk_raw, "default_notify_chat", None),
     )
     wecom = WecomConfig(enabled=_flag(wecom_raw, "enabled", False))
+    llm = LlmConfig(
+        base_url=_text(llm_raw, "base_url", None) or DEFAULT_LLM_BASE_URL,
+        model=_text(llm_raw, "model", None) or DEFAULT_LLM_MODEL,
+        api_key=_text(llm_raw, "api_key", "LLM_API_KEY"),
+        temperature=_number(llm_raw, "temperature", 0.2),
+        max_tokens=_integer(llm_raw, "max_tokens", 3000),
+        timeout=_number(llm_raw, "timeout", 60.0),
+    )
 
-    return Config(core=core, sw=sw, feishu=feishu, dingtalk=dingtalk, wecom=wecom)
+    return Config(
+        core=core, sw=sw, feishu=feishu, dingtalk=dingtalk, wecom=wecom, llm=llm
+    )
 
 
 def validate(cfg: Config) -> list[str]:
@@ -214,6 +256,9 @@ def validate(cfg: Config) -> list[str]:
         if cfg.feishu.transport == "poll" and not cfg.feishu.chats:
             problems.append("feishu 轮询模式需要至少一个 chats")
 
+    if cfg.llm.api_key and not cfg.llm.base_url:
+        problems.append("llm.api_key 已给但 llm.base_url 为空")
+
     if cfg.dingtalk.enabled:
         for name in ("app_key", "app_secret", "robot_code"):
             if not getattr(cfg.dingtalk, name):
@@ -227,6 +272,7 @@ def as_redacted(cfg: Config) -> dict[str, Any]:
     data = asdict(cfg)
     data["sw"]["token"] = "***" if cfg.sw.token else ""
     data["dingtalk"]["app_secret"] = "***" if cfg.dingtalk.app_secret else ""
+    data["llm"]["api_key"] = "***" if cfg.llm.api_key else ""
     return data
 
 

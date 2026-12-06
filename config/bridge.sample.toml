@@ -40,3 +40,11 @@ default_notify_chat = ""
 
 [wecom]
 enabled = false
+
+[llm]
+# OpenAI 兼容端点；api_key 留空则库内问答关闭
+base_url = "https://api.longcat.chat/openai/v1"
+model = "LongCat-2.5"
+api_key = ""
+temperature = 0.2
+max_tokens = 3000

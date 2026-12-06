@@ -96,6 +96,7 @@ def build_handler(
     dry_run: bool = False,
     download: Downloader | None = None,
     catalog: Any = None,
+    asker: Any = None,
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
@@ -119,6 +120,10 @@ def build_handler(
 
             command = commands.parse(msg.text or "")
             if command is None:
+                if asker is not None and looks_like_question(msg.text or ""):
+                    return await _answer_reply(
+                        msg.text or "", project=project, asker=asker
+                    )
                 return Reply(
                     "没看懂这条消息。\n\n" + commands.render_help(),
                     card=cards.help_card(),
@@ -312,6 +317,34 @@ class Runner:
                 if stable
                 else min(delay * 2, self.MAX_RESTART_DELAY)
             )
+
+
+QUESTION_MARKERS = ("？", "?", "多少", "几个", "几次", "哪", "有没有",
+                    "统计", "汇总", "情况", "进展", "缺", "齐备", "完成了")
+
+
+def looks_like_question(text: str) -> bool:
+    """判断一句自由文本是不是在问库里的事（而不是乱敲）。"""
+    text = (text or "").strip()
+    if len(text) < 3:
+        return False
+    return any(marker in text for marker in QUESTION_MARKERS)
+
+
+async def _answer_reply(question: str, *, project: str | None, asker: Any) -> Reply:
+    """调 RAG 回答，失败退回纯统计文本。"""
+    try:
+        text, evidence = await asker.answer(question, project=project)
+    except Exception as exc:  # noqa: BLE001 - 问答失败不影响其他功能
+        logger.warning("问答失败：%s", exc)
+        return Reply(
+            f"这个问题我没查成：{type(exc).__name__}: {exc}",
+            card=cards.error_card(message=str(exc)),
+        )
+    title = "库内问答"
+    if project:
+        title = f"{project.split('社区')[0]} · 库内问答"
+    return Reply(text, card=cards.answer_card(title=title, text=text))
 
 
 async def _menu_reply(session: Any, msg: InboundMessage, catalog: Any) -> Reply:
