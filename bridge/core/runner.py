@@ -59,6 +59,8 @@ def _upload_reply(reply: Reply) -> Reply:
     saved = result.get("saved")
     skipped = bool(result.get("skipped")) and not saved
     path = paths[0] if paths and isinstance(paths[0], str) else None
+    # 文档走 upload_activity_file/upload_project_file，路径在 data["path"]
+    path = path or data.get("path") or None
 
     return Reply(
         reply.text,

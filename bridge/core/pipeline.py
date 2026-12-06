@@ -103,6 +103,10 @@ class FileFlow:
         ".zip",
     }
 
+    # 活动目录里"其他佐证"的标准子目录名；编号材料目录各有归属，
+    # 机器人不知道文件名该对哪一项，所以文档统一放这里，不猜编号。
+    MISC_SUBDIR = "13-其他佐证"
+
     def __init__(self, *, uploader: Any, dry_run: bool = False) -> None:
         self.uploader = uploader
         self.dry_run = dry_run
@@ -120,7 +124,7 @@ class FileFlow:
         if ext not in self.ALLOWED_EXTS:
             return Reply(f"不支持的文件类型：{ext or '（无扩展名）'}")
 
-        target = "活动目录" if activity else "项目根"
+        target = f"活动目录/{self.MISC_SUBDIR}" if activity else "项目根/报告或其他"
         if self.dry_run:
             return Reply(
                 f"[演练] 将入库：{name} → {target}\n"
@@ -132,26 +136,45 @@ class FileFlow:
             path = Path(tmp) / name
             path.write_bytes(data)
             if activity:
-                result = await _call(
-                    self.uploader.upload_activity_file(
-                        project, activity, str(path)
-                    )
+                result = await _upload_activity(
+                    self.uploader, project, activity, str(path), self.MISC_SUBDIR
                 )
             else:
                 result = await _call(
                     self.uploader.upload_project_file(project, str(path))
                 )
 
+        result = result if isinstance(result, dict) else {}
+        path_text = str(result.get("path") or "")
+        where = f"活动：{activity}" if activity else "位置：项目根（自动归 报告/其他）"
+        if path_text:
+            where += f"（{path_text}）"
         return Reply(
-            f"文档已入库：{name}\n"
-            f"项目：{project}\n"
-            f"活动：{activity or '（项目根）'}",
+            f"文档已入库：{name}\n项目：{project}\n{where}",
             data={
                 "ok": True,
                 "kind": "file",
                 "file_name": name,
                 "project": project,
                 "activity": activity,
-                "result": result if isinstance(result, dict) else {},
+                "path": path_text,
+                "result": result,
             },
         )
+
+
+async def _upload_activity(
+    uploader: Any, project: str, activity: str, path: str, sub: str
+) -> Any:
+    """活动级上传：先试标准子目录，服务端说没有（400）就退回活动根。"""
+    try:
+        return await _call(uploader.upload_activity_file(project, activity, path, sub))
+    except Exception as exc:  # noqa: BLE001 - 只有"目录不存在"才降级
+        if not _is_missing_subdir(exc):
+            raise
+        return await _call(uploader.upload_activity_file(project, activity, path))
+
+
+def _is_missing_subdir(exc: Exception) -> bool:
+    text = str(exc)
+    return "400" in text and ("子目录" in text or "目录" in text)

@@ -151,6 +151,7 @@ async def test_file_flow_rejects_unknown_extension() -> None:
     )
 
     assert reply.text == "不支持的文件类型：.exe"
+    # 文档不猜编号，统一进「13-其他佐证」
     assert uploader.activity_calls == []
     assert uploader.project_calls == []
 
@@ -175,8 +176,9 @@ async def test_file_flow_with_activity_uploads_to_activity_dir() -> None:
 
     assert "文档已入库：签到表.xlsx" in reply.text
     assert "活动：端午活动" in reply.text
+    # 文档不猜编号，统一进「13-其他佐证」
     assert uploader.activity_calls == [
-        ("惠民", "端午活动", "签到表.xlsx", b"xlsx-bytes", "")
+        ("惠民", "端午活动", "签到表.xlsx", b"xlsx-bytes", "13-其他佐证")
     ]
     assert uploader.project_calls == []
 
@@ -190,8 +192,9 @@ async def test_file_flow_without_activity_uploads_to_project_root() -> None:
         "结项报告.pdf", b"pdf-bytes", project="惠民", activity=None
     )
 
-    assert "活动：（项目根）" in reply.text
+    assert "位置：项目根" in reply.text
     assert uploader.project_calls == [("惠民", "结项报告.pdf", b"pdf-bytes")]
+    # 文档不猜编号，统一进「13-其他佐证」
     assert uploader.activity_calls == []
 
 
@@ -214,6 +217,7 @@ async def test_file_flow_dry_run_does_not_upload() -> None:
 
     assert reply.text.startswith("[演练] 将入库：")
     assert "签到表.docx" in reply.text
+    # 文档不猜编号，统一进「13-其他佐证」
     assert uploader.activity_calls == []
 
 
