@@ -1,0 +1,42 @@
+# 桥接器配置样例。复制为 config/bridge.toml 后填写（该文件不入库）。
+# 每项都可以被同名环境变量覆盖，见 docs/机器人接口.md 第 7 节。
+
+[core]
+# 状态文件：会话上下文 + 各会话读取进度
+state_path = "~/.cache/sw-bridge/state.json"
+# 新会话的默认归属，留空表示必须先对话选定
+default_project = ""
+default_activity = ""
+log_level = "INFO"
+
+[sw]
+# 社工工作台 API
+base_url = "http://127.0.0.1:8001"
+# 也可不写，改用环境变量 SW_ADMIN_TOKEN
+token = ""
+
+[feishu]
+enabled = true
+# long = 事件长连接（实时，需要该应用没有别的事件订阅）
+# poll = 轮询（5 秒延迟，任何应用都能用）
+transport = "long"
+# lark-cli 的 profile 名。用独立应用时先执行：
+#   lark-cli profile add --name lark-bridge --app-id cli_xxx --app-secret-stdin
+profile = "lark-bridge"
+# 只处理这些会话；长连接模式下留空表示全部会话
+chats = []
+# 白名单 open_id，留空表示不限制
+allow_from = []
+# notify 子命令的默认目标群
+default_notify_chat = ""
+
+[dingtalk]
+enabled = false
+app_key = ""
+app_secret = ""
+robot_code = ""
+# 钉钉群通知的默认会话
+default_notify_chat = ""
+
+[wecom]
+enabled = false

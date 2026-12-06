@@ -1,0 +1,56 @@
+"""桥接器的中性数据结构。
+
+适配器把各平台的消息翻译成 InboundMessage，核心产出 Reply 交给适配器发送。
+这里不 import 任何平台 SDK，保证可单独测试。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+
+MediaKind = Literal["image", "file"]
+ChatType = Literal["p2p", "group"]
+
+
+@dataclass
+class Media:
+    """一条待下载的媒体。
+
+    key 是平台自己的资源标识：
+      - 飞书：``img_v3_xxx`` / ``file_v3_xxx``
+      - 钉钉：downloadCode
+    """
+
+    kind: MediaKind
+    key: str
+    name: str | None = None
+    size: int | None = None
+
+
+@dataclass
+class InboundMessage:
+    adapter: str
+    chat_id: str
+    chat_type: ChatType
+    sender_id: str
+    message_id: str
+    text: str | None = None
+    media: list[Media] = field(default_factory=list)
+    raw: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def is_p2p(self) -> bool:
+        return self.chat_type == "p2p"
+
+
+@dataclass
+class Reply:
+    """要回给用户的内容。
+
+    markdown=False 时适配器应退化成纯文本发送。
+    """
+
+    text: str
+    markdown: bool = True

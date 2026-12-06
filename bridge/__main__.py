@@ -1,0 +1,249 @@
+"""桥接器入口：``python -m bridge <子命令>``。
+
+子命令
+------
+run      常驻，启动所有启用的适配器（systemd 用这个）
+once     单轮，调试用
+notify   往群里发通知
+bind     登记单聊（仅轮询传输需要）
+config   显示脱敏后的生效配置
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import os
+import sys
+from pathlib import Path
+
+from bridge.config import Config, as_redacted, load, validate
+from bridge.core.models import Media, Reply
+from bridge.core.runner import Runner, build_handler
+from bridge.core.sessions import SessionStore
+
+logger = logging.getLogger("bridge")
+
+#: lark-cli 的默认位置（profile 里有打包路径，环境变量可覆盖）
+DEFAULT_LARK_CLI = (
+    "/home/ubuntu/.dsh/profiles/web/node_modules/@larksuite/cli/bin/lark-cli"
+)
+
+
+def _setup_logging(level: str) -> None:
+    logging.basicConfig(
+        level=getattr(logging, level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        stream=sys.stdout,
+    )
+
+
+def _sessions(cfg: Config) -> SessionStore:
+    store = SessionStore(
+        str(Path(cfg.core.state_path).expanduser()),
+        default_project=cfg.core.default_project or None,
+        default_activity=cfg.core.default_activity or None,
+    )
+    return store
+
+
+def _ocr() -> object:
+    from bridge.ocr import OcrEngine
+
+    return OcrEngine()
+
+
+def _uploader(cfg: Config):
+    from bridge.sw_client import SocialWorkClient
+
+    return SocialWorkClient(base_url=cfg.sw.base_url, token=cfg.sw.token or None)
+
+
+def build_adapters(cfg: Config, sessions: SessionStore, *, only: str | None = None):
+    """按配置实例化适配器。缺凭据的跳过并记日志，不抛异常。"""
+    adapters = []
+    problems = validate(cfg)
+    for problem in problems:
+        logger.warning("配置问题：%s", problem)
+
+    if cfg.feishu.enabled and only in (None, "feishu"):
+        from bridge.adapters.feishu import FeishuAdapter
+
+        adapters.append(
+            FeishuAdapter(
+                cli_path=os.environ.get("LARK_CLI", DEFAULT_LARK_CLI),
+                profile=cfg.feishu.profile or None,
+                transport=cfg.feishu.transport or "long",
+                chats=list(cfg.feishu.chats),
+                allow_from=list(cfg.feishu.allow_from),
+                state=sessions,
+            )
+        )
+
+    if cfg.dingtalk.enabled and only in (None, "dingtalk"):
+        if not (cfg.dingtalk.app_key and cfg.dingtalk.app_secret):
+            logger.error("钉钉已启用但 app_key/app_secret 为空，跳过")
+        else:
+            from bridge.adapters.dingtalk import DingTalkAdapter
+
+            adapters.append(
+                DingTalkAdapter(
+                    app_key=cfg.dingtalk.app_key,
+                    app_secret=cfg.dingtalk.app_secret,
+                    robot_code=cfg.dingtalk.robot_code,
+                )
+            )
+
+    if cfg.wecom.enabled and only in (None, "wecom"):
+        from bridge.adapters.wecom import WecomAdapter
+
+        adapter = WecomAdapter()
+        logger.warning("企业微信适配器为占位：%s", adapter.reason)
+        adapters.append(adapter)
+
+    return adapters
+
+
+def _make_handler(cfg: Config, sessions: SessionStore, adapters, *, dry_run: bool = False):
+    """把「按名字找适配器下载」注入给核心，核心因此不依赖具体适配器。"""
+    by_name = {a.name: a for a in adapters}
+
+    async def download(adapter_name: str, media: Media) -> bytes:
+        adapter = by_name.get(adapter_name)
+        if adapter is None:
+            raise RuntimeError(f"没有适配器 {adapter_name}")
+        return await adapter.download(media)
+
+    return build_handler(
+        sessions=sessions,
+        ocr=_ocr(),
+        uploader=_uploader(cfg),
+        default_project=cfg.core.default_project or None,
+        default_activity=cfg.core.default_activity or None,
+        dry_run=dry_run,
+        download=download,
+    )
+
+
+async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) -> int:
+    sessions = _sessions(cfg)
+    adapters = build_adapters(cfg, sessions, only=only)
+    if not adapters:
+        logger.error("没有可启动的适配器，检查 config/bridge.toml")
+        return 2
+
+    handler = _make_handler(cfg, sessions, adapters, dry_run=dry_run)
+    logger.info("适配器：%s", ", ".join(a.name for a in adapters))
+
+    if once:
+        from bridge.adapters.feishu import FeishuAdapter
+
+        for adapter in adapters:
+            if isinstance(adapter, FeishuAdapter) and hasattr(adapter, "poll_once"):
+                count = await adapter.poll_once(handler)
+                logger.info("%s 单轮处理 %d 条", adapter.name, count)
+        return 0
+
+    runner = Runner(adapters, handler)
+    try:
+        await runner.run()
+    finally:
+        await runner.stop()
+    return 0
+
+
+async def _cmd_notify(cfg: Config, *, adapter: str, chat: str, text: str) -> int:
+    sessions = _sessions(cfg)
+    adapters = build_adapters(cfg, sessions, only=adapter)
+    if not adapters:
+        logger.error("没有可用的适配器 %s", adapter)
+        return 2
+    await adapters[0].send_markdown(chat or _default_notify_chat(cfg, adapter), text)
+    logger.info("已发送到 %s", chat)
+    return 0
+
+
+def _default_notify_chat(cfg: Config, adapter: str) -> str:
+    if adapter == "feishu":
+        return cfg.feishu.default_notify_chat
+    if adapter == "dingtalk":
+        return cfg.dingtalk.default_notify_chat
+    return ""
+
+
+async def _cmd_bind(cfg: Config, *, staff: str, text: str) -> int:
+    """给某个 open_id 发一条消息，换出单聊 chat_id（轮询传输才需要）。"""
+    sessions = _sessions(cfg)
+    adapters = build_adapters(cfg, sessions, only="feishu")
+    if not adapters:
+        logger.error("飞书适配器未启用")
+        return 2
+    adapter = adapters[0]
+    result = await adapter.run(
+        "im", "+messages-send", "--as", "bot", "--user-id", staff, "--text", text
+    )
+    data = result.get("data") or {}
+    chat_id = data.get("chat_id", "")
+    print(f"chat_id={chat_id}")
+    print("把它加进 config/bridge.toml 的 [feishu].chats 后重启服务")
+    return 0
+
+
+def _cmd_config(cfg: Config) -> int:
+    import json
+
+    print(json.dumps(as_redacted(cfg), ensure_ascii=False, indent=2))
+    problems = validate(cfg)
+    if problems:
+        print("\n待补：")
+        for p in problems:
+            print(f"  - {p}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="bridge", description="社工工作台 IM 桥接")
+    parser.add_argument("--config", help="配置文件路径，默认 config/bridge.toml")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_run = sub.add_parser("run", help="常驻，启动所有启用的适配器")
+    p_run.add_argument("--only", help="只启动某个适配器")
+    p_run.add_argument("--once", action="store_true", help="单轮后退出（调试）")
+    p_run.add_argument("--dry-run", action="store_true", help="只识别不写库")
+
+    p_notify = sub.add_parser("notify", help="发群通知")
+    p_notify.add_argument("--adapter", default="feishu")
+    p_notify.add_argument("--chat", default="")
+    p_notify.add_argument("--text", required=True)
+
+    p_bind = sub.add_parser("bind", help="登记单聊（轮询用）")
+    p_bind.add_argument("--staff", required=True, help="对方 open_id")
+    p_bind.add_argument("--text", default="社工机器人已就绪，直接发图片或文档即可。")
+
+    sub.add_parser("config", help="显示脱敏后的生效配置")
+
+    args = parser.parse_args(argv)
+    if args.config:
+        os.environ["BRIDGE_CONFIG"] = args.config
+    cfg = load(args.config)
+    _setup_logging(cfg.core.log_level)
+
+    if args.cmd == "config":
+        return _cmd_config(cfg)
+    if args.cmd == "notify":
+        return asyncio.run(_cmd_notify(cfg, adapter=args.adapter, chat=args.chat, text=args.text))
+    if args.cmd == "bind":
+        return asyncio.run(_cmd_bind(cfg, staff=args.staff, text=args.text))
+    if args.cmd == "run":
+        try:
+            return asyncio.run(_cmd_run(cfg, only=args.only, once=args.once, dry_run=args.dry_run))
+        except KeyboardInterrupt:
+            logger.info("收到中断，退出")
+            return 0
+    parser.error(f"未知子命令 {args.cmd}")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

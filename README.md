@@ -1,71 +1,89 @@
-# 社工工作台 · IM 机器人接入
+# sw-bridge-lark · 社工工作台 IM 桥接
 
 把社工工作台（social-worker）接到即时通讯工具：单聊发图片/文档 → 端侧 OCR 改名 → 写入社工 API；机器人往群里发通知。
 
-**当前状态：飞书机器人已上线运行**（`sw-feishu-bot.service`），钉钉版本代码就绪、等企业权限。方案见 [docs/方案.md](docs/方案.md)，机器人接口见 [docs/机器人接口.md](docs/机器人接口.md)。
+**多适配器结构**：飞书已上线，钉钉代码就绪等企业权限，企业微信因官方能力限制暂缓。加新的 IM 只要实现一个 `Adapter`，核心不动。
 
-## 现在能做什么
-
-| 能力 | 飞书 | 钉钉（待权限） |
+| 适配器 | 传输 | 状态 |
 |---|---|---|
-| 机器人往群里发通知 | ✅ 已实测 | 代码就绪 |
-| 单聊收图片 → OCR 改名 → 进活动相册 | ✅ 已实测 | 代码就绪 |
-| 单聊收文档 → 进活动/项目目录 | ✅ 已实测（轮询） | 代码就绪 |
-| 群里 @机器人 触发 | ❌ 需长连接 | ✅ |
+| 飞书 | 轮询 / 事件长连接 | 轮询已上线运行；长连接等专用应用凭据 |
+| 钉钉 | Stream 长连接 | 代码完成，等企业内部应用权限 |
+| 企业微信 | — | 占位，官方限制见方案文档 |
 
-端侧做的事（服务端**不做** OCR、不猜归属）：
-
-```
-收到图片 → 下载 → RapidOCR 识别 → 改名「日期_识别文字.jpg」 → 按会话上下文里选定的项目/活动上传
-```
-
-## 目录
+## 三层结构
 
 ```
 bridge/
-  feishu_bot.py          飞书轮询机器人（主路线）
-  dingtalk_bot.py        钉钉 Stream 机器人（备选）
-  sw_client.py           社工 API 客户端
-  ocr.py                 RapidOCR 封装，按行聚类
-  naming.py              从 OCR 文本生成文件名
-  config.py              配置加载，token 走环境变量
-  server.py              企微 HTTPS 版，已作废，保留备查
-tests/                   42 条测试（feishu 14 / dingtalk 9 / server / sw_client / ocr / naming）
-docs/方案.md              方案真相源
-docs/机器人接口.md        机器人对外接口（指令 / CLI / Python API）
-docs/接口契约.md          企微小程序路线的 HTTP 契约，已作废
-deploy/                  nginx、systemd 辅助脚本
+  __main__.py        入口：run / notify / bind / config
+  config.py          配置加载（toml + 环境变量覆盖），脱敏输出
+  core/              与 IM 无关的业务
+    models.py          Media / InboundMessage / Reply
+    sessions.py        会话上下文 + 读取断点
+    commands.py        项目 / 活动 / 状态 / 帮助
+    pipeline.py        图片流（OCR→改名→入库）、文件流
+    runner.py          建 handler、每适配器一个 task、退避重启
+  adapters/          IM 差异全在这里
+    base.py            Adapter 契约
+    feishu.py          飞书（poll / long 两种传输）
+    dingtalk.py        钉钉 Stream
+    wecom.py           企业微信占位
+  ocr.py             RapidOCR 封装
+  naming.py          从 OCR 文本生成文件名
+  sw_client.py       社工 API 客户端
+config/
+  bridge.sample.toml 可入库的样例
+  bridge.toml        真实配置（gitignore）
+  bridge.env         只放 token（gitignore）
+deploy/systemd/      systemd 单元
+docs/                 方案、重构设计、机器人接口
+tests/                124 条，全部离线
 ```
 
-## 快速开始（飞书）
+**为什么这样切**：新增一种 IM 时只写 `adapters/xxx.py`（实现 `start/stop/send_text/send_markdown/download`），OCR、改名、入库、会话上下文、重启退避全部复用。反过来，改业务只动 `core/`，不用碰任何 IM SDK。
+
+## 启动
 
 ```bash
-cd /home/ubuntu/DSH/sw-miniprogram
-cp bridge_config.json.example bridge_config.json   # 可选；显式给 base_url+token 时不需要
-cp .env.feishu.example .env.feishu                 # 填 token 与 chat_id
+cp config/bridge.sample.toml config/bridge.toml   # 填飞书 chats、社工地址
+printf 'SW_ADMIN_TOKEN=sk-sw-xxx\n' > config/bridge.env && chmod 600 config/bridge.env
 
-.venv/bin/python -m bridge.feishu_bot bind --staff ou_xxx     # 首次：登记某人的单聊
-.venv/bin/python -m bridge.feishu_bot poll --once --dry-run    # 演练：只识别不写库
-.venv/bin/python -m bridge.feishu_bot poll                     # 常驻
+.venv/bin/python -m bridge config        # 看脱敏后的生效配置与待补项
+.venv/bin/python -m bridge run --once --dry-run   # 演练：只识别不写库
+.venv/bin/python -m bridge run           # 常驻（systemd 跑的就是这个）
 ```
+
+systemd 托管：
+
+```bash
+cp deploy/systemd/sw-bridge-lark.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now sw-bridge-lark.service
+journalctl --user -u sw-bridge-lark.service -f
+```
+
+常驻服务已在 portal 的 systemd 面板里可见（来源标注 `sw-bridge-lark`）。
+
+## 端侧做什么
+
+```
+收到图片 → 下载 → RapidOCR 识别 → 改名「日期_识别文字.jpg」 → 按会话上下文选定的项目/活动上传
+```
+
+服务端**不做 OCR、不猜归属**：项目的活动目录必须在上传时给定，所以先在单聊里发 `项目 X`、`活动 Y`。改好的文件名会记进 `_photos.json` 的 `original`。
 
 ## 关键前提
 
-- 社工服务端 `social-worker` **零改动**，桥接层只调它的 HTTP API
-- 社工 API 在**大阪本机** `127.0.0.1:8001`，数据不出机器
-- 图片的**项目/活动归属必须在上传时确定**——服务端不接受事后猜测，所以先在单聊里发 `项目 X` / `活动 Y`
-- 端侧改好的文件名会记进 `_photos.json` 的 `original`；服务端仍按 `{shot_date}_{序号:03d}.jpg` 归档
+- 社工服务端 `social-worker` **零改动**，只调它的 HTTP API
+- API 在本机 `127.0.0.1:8001`，图片不出机器
+- 飞书一个应用**同时只能一条事件长连接**，DSH 已占用 → 当前走轮询（最多 5 秒延迟）；要实时需再建一个专用应用并用 `profile` 隔离
 
-## 为什么飞书走轮询
+## 历史
 
-飞书一个应用同时只允许一条事件长连接，本机 DSH 已占用（`lark-cli event consume` 报 `another event bus is already connected to this app`）。轮询 `im +chat-messages-list` 拿到同样的消息、不干扰 DSH，代价是最多 5 秒延迟。要换回长连接，需要给机器人单独建一个飞书应用。
+前几轮方案被官方能力限制证伪，证据在 [docs/方案.md](docs/方案.md)：
 
-## 历史说明
+1. **企微 AIBot 长连接**：外部客户群不允许加机器人；群聊只收文本/图文
+2. **企微自建应用回调**：只推通讯录变更，没有消息内容
+3. **微信小程序**：需公网域名备案 + nginx 反代 sudo
+4. **企微 HTTPS 桥接服务**（8002）：路线作废，代码已删
 
-前两轮方案均被官方能力限制证伪，证据见方案文档第 1 章：
-
-1. **企微 AIBot 长连接**：外部客户群不允许加任何机器人；群聊只能收文本/图文，图片只在单聊可用
-2. **企微自建应用 HTTPS 回调**：回调只推通讯录变更事件，没有聊天消息内容
-3. **微信小程序**：需要公网域名与备案，nginx `/bridge/` 反代需 sudo
-
-`bridge/` 的核心三层（OCR、改名、社工客户端）在这三轮里一直复用。
+OCR、改名、社工客户端这三层在这几轮里一直复用，最终收敛成本仓的 `core/`。

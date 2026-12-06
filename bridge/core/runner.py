@@ -1,0 +1,225 @@
+"""组装与分发：``build_handler`` 生成永不抛异常的处理器，``Runner`` 托管适配器。
+
+分发顺序：媒体（图片/文件）→ 指令 → 兜底帮助。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import datetime
+from typing import Any, Awaitable, Callable
+
+from ..adapters.base import Adapter, MessageHandler
+from . import commands
+from .models import InboundMessage, Media, Reply
+from .pipeline import FileFlow, ImageFlow
+from .sessions import SessionStore
+
+logger = logging.getLogger(__name__)
+
+Downloader = Callable[[str, Media], Awaitable[bytes] | bytes]
+
+
+def _today() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _media_downloader(
+    msg: InboundMessage, download: Downloader | None
+) -> Callable[[Media], Awaitable[bytes] | bytes]:
+    """下载器优先级：显式注入 → 消息 raw 里的钩子 → 报错。"""
+    if download is not None:
+        return lambda media: download(msg.adapter, media)
+
+    hook = msg.raw.get("download") if isinstance(msg.raw, dict) else None
+    if callable(hook):
+        return hook
+
+    def missing(media: Media) -> bytes:
+        raise RuntimeError(f"没有可用的媒体下载器（{media.kind}:{media.key}）")
+
+    return missing
+
+
+async def _resolve(value: Any) -> Any:
+    if hasattr(value, "__await__"):
+        return await value
+    return value
+
+
+def build_handler(
+    *,
+    sessions: SessionStore,
+    ocr: Any,
+    uploader: Any,
+    default_project: str | None = None,
+    default_activity: str | None = None,
+    dry_run: bool = False,
+    download: Downloader | None = None,
+) -> MessageHandler:
+    image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
+    file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
+
+    async def handle(msg: InboundMessage) -> Reply | None:
+        try:
+            session = sessions.get(msg.adapter, msg.chat_id)
+            project = session.project or default_project
+            activity = session.activity or default_activity
+
+            if msg.media:
+                return await _handle_media(
+                    msg,
+                    project=project,
+                    activity=activity,
+                    session=session,
+                    image_flow=image_flow,
+                    file_flow=file_flow,
+                    download=download,
+                )
+
+            command = commands.parse(msg.text or "")
+            if command is None:
+                return Reply("没看懂这条消息。\n\n" + commands.render_help())
+
+            if command.kind == "set_project":
+                session = sessions.set_project(
+                    msg.adapter, msg.chat_id, command.value or ""
+                )
+                return Reply(
+                    f"项目已设为：{command.value}\n\n" + commands.render_status(session)
+                )
+            if command.kind == "set_activity":
+                session = sessions.set_activity(
+                    msg.adapter, msg.chat_id, command.value or ""
+                )
+                return Reply(
+                    f"活动已设为：{command.value}\n\n" + commands.render_status(session)
+                )
+            if command.kind == "status":
+                return Reply(commands.render_status(session))
+            return Reply(commands.render_help())
+        except Exception as exc:  # noqa: BLE001 - 契约要求永不抛
+            logger.exception("处理消息失败：%s", msg.message_id)
+            return Reply(f"处理失败：{type(exc).__name__}: {exc}")
+
+    return handle
+
+
+async def _handle_media(
+    msg: InboundMessage,
+    *,
+    project: str | None,
+    activity: str | None,
+    session: Any,
+    image_flow: ImageFlow,
+    file_flow: FileFlow,
+    download: Downloader | None,
+) -> Reply:
+    getter = _media_downloader(msg, download)
+    parts: list[str] = []
+
+    for media in msg.media:
+        data = await _resolve(getter(media))
+        if media.kind == "image":
+            if not project or not activity:
+                parts.append(
+                    "还没选好归属，图片不能入库。\n\n" + commands.render_status(session)
+                )
+                continue
+            reply = await image_flow.run(
+                data,
+                project=project,
+                activity=activity,
+                shot_date=_today(),
+            )
+        else:
+            if not project:
+                parts.append(
+                    "还没选项目，文档不能入库。\n\n" + commands.render_status(session)
+                )
+                continue
+            reply = await file_flow.run(
+                media.name or "文件",
+                data,
+                project=project,
+                activity=activity,
+            )
+        parts.append(reply.text)
+
+    return Reply("\n\n".join(parts))
+
+
+class Runner:
+    """每个适配器一个常驻 task；任一崩溃只重启它自己。"""
+
+    RESTART_DELAY = 1.0
+    MAX_RESTART_DELAY = 30.0
+    # 运行超过这么久再崩，退避从头开始
+    STABLE_SECONDS = 60.0
+
+    def __init__(self, adapters: list[Adapter], handler: MessageHandler) -> None:
+        self.adapters = list(adapters)
+        self.handler = handler
+        self._tasks: list[asyncio.Task[None]] = []
+        self._stopping = False
+
+    async def run(self) -> None:
+        self._stopping = False
+        self._tasks = [
+            asyncio.create_task(self._supervise(adapter), name=f"adapter:{adapter.name}")
+            for adapter in self.adapters
+        ]
+        try:
+            await asyncio.gather(*self._tasks)
+        except asyncio.CancelledError:
+            if not self._stopping:
+                raise
+        finally:
+            await self._cancel_tasks()
+
+    async def stop(self) -> None:
+        self._stopping = True
+        await self._cancel_tasks()
+        for adapter in self.adapters:
+            try:
+                await adapter.stop()
+            except Exception:  # noqa: BLE001 - 停止失败只记日志
+                logger.exception("停止适配器 %s 失败", adapter.name)
+
+    async def _cancel_tasks(self) -> None:
+        tasks, self._tasks = self._tasks, []
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _supervise(self, adapter: Adapter) -> None:
+        delay = self.RESTART_DELAY
+        loop = asyncio.get_running_loop()
+
+        while not self._stopping:
+            started = loop.time()
+            try:
+                await adapter.start(self.handler)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 平台故障不能拖垮进程
+                logger.exception(
+                    "适配器 %s 异常退出，%.1fs 后重启：%s", adapter.name, delay, exc
+                )
+            else:
+                if self._stopping:
+                    return
+                logger.warning("适配器 %s 意外退出，%.1fs 后重启", adapter.name, delay)
+
+            if self._stopping:
+                return
+
+            await asyncio.sleep(delay)
+            stable = loop.time() - started >= self.STABLE_SECONDS
+            delay = (
+                self.RESTART_DELAY
+                if stable
+                else min(delay * 2, self.MAX_RESTART_DELAY)
+            )
