@@ -1,0 +1,18 @@
+[Unit]
+Description=IM inbound 看门狗：每 15 分钟检查老蜜 bot 的飞书长连接是否静默失声
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=HOME=/home/ubuntu
+Environment=XDG_RUNTIME_DIR=/run/user/1001
+ExecStart=/usr/bin/python3 /home/ubuntu/work/tools/im_inbound_watch.py
+Restart=always
+RestartSec=60
+ExecStop=/usr/bin/python3 /home/ubuntu/work/tools/im_inbound_watch.py --on-exit
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
