@@ -229,3 +229,80 @@ async def _upload_activity(
 def _is_missing_subdir(exc: Exception) -> bool:
     text = str(exc)
     return "400" in text and ("子目录" in text or "目录" in text)
+
+
+# ── 链接入库流水线 ──────────────────────────────────────────────
+import re as _re  # noqa: E402 - 局部引入，避免顶层 import 顺序争议
+
+#: 从自由文本里抓公众号链接。mp.weixin.qq.com 的 /s/、/s? 路径。
+#: 只匹配 URL 字符（不含中文标点/空格），所以"链接后跟中文"的边界天然停住。
+_WX_URL_RE = _re.compile(
+    r"https?://mp\.weixin\.qq\.com/[A-Za-z0-9_\-./?%&=+~@#]+", _re.IGNORECASE
+)
+
+
+def extract_wx_urls(text: str) -> list[str]:
+    """从一段文本里抽全部公众号链接；无则空列表。
+
+    去重（同一条链接出现多次只入一次）。
+    """
+    urls: list[str] = []
+    for match in _WX_URL_RE.finditer(text or ""):
+        url = match.group(0)
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+class LinkFlow:
+    """文本链接 → 公共知识库入库（共享参考资料）。
+
+    与 :class:`ImageFlow` / :class:`FileFlow` 并列，但**不依赖会话里的项目/活动**：
+    链接入的是公共知识库（跨项目），归属由服务端 API Key 的权限决定，
+    与"发到哪个项目/活动"无关——所以会话没选项目也能入。
+
+    重复链接（409 DUPLICATE）不算失败，回执里如实说"已存在"；
+    409 BUSY（另一入库任务在跑）也不算失败——锁在，稍后重试即可，
+    回执标"忙（稍后重发）"，避免用户以为丢了。
+    """
+
+    def __init__(self, *, kb_client: Any, dry_run: bool = False) -> None:
+        self.kb_client = kb_client
+        self.dry_run = dry_run
+
+    async def run(self, urls: list[str], *, category: str = "时事资讯") -> Reply:
+        lines: list[str] = []
+        all_ok = True
+        for url in urls:
+            if self.dry_run or self.kb_client is None:
+                lines.append(f"[演练] 将入库：{url}")
+                continue
+            try:
+                result = await _call(self.kb_client.ingest_url(url, category=category))
+            except Exception as exc:  # noqa: BLE001 - 单条失败不阻断其它
+                all_ok = False
+                lines.append(f"入库失败：{url}\n原因：{exc}")
+                continue
+            if result.get("duplicate"):
+                lines.append(f"已存在（跳过）：{url}")
+                continue
+            if result.get("busy"):
+                # 另一入库任务占着锁，不是真失败；让用户稍后重发即可
+                lines.append(f"忙（稍后重发）：{url}")
+                continue
+            if result.get("ok"):
+                title = result.get("title") or url
+                lines.append(f"已入库：{title}\n链接：{url}")
+            else:
+                all_ok = False
+                lines.append(f"入库失败：{url}\n原因：{result}")
+        text = "\n".join(lines) or "（无链接）"
+        return Reply(
+            text,
+            data={
+                "ok": all_ok,
+                "kind": "link",
+                "urls": urls,
+                "category": category,
+            },
+        )

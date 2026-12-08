@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Callable
 from ..adapters.base import Adapter, MessageHandler
 from . import cards, commands
 from .models import InboundMessage, Media, Reply
-from .pipeline import FileFlow, ImageFlow
+from .pipeline import FileFlow, ImageFlow, LinkFlow, extract_wx_urls
 from .sessions import SessionStore
 
 logger = logging.getLogger(__name__)
@@ -113,6 +113,7 @@ def build_handler(
     download: Downloader | None = None,
     catalog: Any = None,
     asker: Any = None,
+    link_flow: LinkFlow | None = None,
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
@@ -138,6 +139,15 @@ def build_handler(
                     file_flow=file_flow,
                     download=download,
                 )
+
+            # 链接优先：文本里含公众号 URL 就走入库流水线（不依赖项目/活动）。
+            # 放在指令解析之前——「入库 https://mp.weixin.qq.com/s/xxx」这种
+            # 指令+链接混合也能命中；纯指令（项目/活动/状态/帮助）不含 URL，
+            # 不受影响。
+            if link_flow is not None:
+                urls = extract_wx_urls(msg.text or "")
+                if urls:
+                    return await link_flow.run(urls)
 
             command = commands.parse(msg.text or "")
             if command is None:

@@ -49,6 +49,9 @@ class CoreConfig:
 class SwConfig:
     base_url: str = DEFAULT_BASE_URL
     token: str = ""
+    #: 公共知识库入库用的长期 API Key（x-api-key 头，不过期）。
+    #: 走 /api/kb/public/*；留空则链接入库功能关闭。
+    kb_api_key: str = ""
 
 
 @dataclass
@@ -198,6 +201,7 @@ def load(path: str | None = None) -> Config:
         base_url=_text(sw_raw, "base_url", "SW_API_BASE", DEFAULT_BASE_URL)
         or DEFAULT_BASE_URL,
         token=_text(sw_raw, "token", "SW_ADMIN_TOKEN"),
+        kb_api_key=_text(sw_raw, "kb_api_key", "SW_KB_API_KEY"),
     )
     feishu = FeishuConfig(
         enabled=_flag(feishu_raw, "enabled", True),

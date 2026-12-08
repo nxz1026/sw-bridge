@@ -142,6 +142,21 @@ def _make_asker(cfg: Config):
     return Answerer(llm, Retriever(sw, library))
 
 
+def _make_link_flow(cfg: Config, *, dry_run: bool = False):
+    """组装链接入库流水线。缺 API Key 时返回 None（功能关闭，链接回落帮助）。"""
+    from bridge.kb_client import KbIngestClient
+    from bridge.core.pipeline import LinkFlow
+
+    kb = KbIngestClient.from_config(cfg)
+    if kb is None:
+        logger.warning(
+            "未配置 sw.kb_api_key（或环境变量 SW_KB_API_KEY），"
+            "链接入库关闭——发链接会回落帮助卡片"
+        )
+        return None
+    return LinkFlow(kb_client=kb, dry_run=dry_run)
+
+
 def _make_handler(
     cfg: Config,
     sessions: SessionStore,
@@ -170,6 +185,7 @@ def _make_handler(
         download=download,
         catalog=catalog,
         asker=asker,
+        link_flow=_make_link_flow(cfg, dry_run=dry_run),
     )
 
 
