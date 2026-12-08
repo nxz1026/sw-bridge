@@ -2,10 +2,14 @@
 Description=IM inbound 看门狗：每 15 分钟检查老蜜 bot 的飞书长连接是否静默失声
 After=network-online.target
 Wants=network-online.target
+# 由 social-work 作用域托管（owner=sw-bridge），portal 的 systemd_manage.py
+# 自动纳入 user 作用域监控面板。
 
 [Service]
 Type=simple
 Environment=HOME=/home/ubuntu
+# user scope 下 lark-cli 探测飞书长连接需要 XDG_RUNTIME_DIR（portal 跨 scope
+# 启动时进程环境未必有，显式声明兜底）
 Environment=XDG_RUNTIME_DIR=/run/user/1001
 ExecStart=/usr/bin/python3 /home/ubuntu/work/tools/im_inbound_watch.py
 Restart=always
