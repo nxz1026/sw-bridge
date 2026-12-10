@@ -1,5 +1,5 @@
 [Unit]
-Description=IM inbound 看门狗：每 15 分钟检查老蜜 bot 的飞书长连接是否静默失声
+Description=IM inbound 看门狗：每 12 小时检查老蜜 bot 的飞书长连接是否静默失声
 After=network-online.target
 Wants=network-online.target
 # 由 social-work 作用域托管（owner=sw-bridge），portal 的 systemd_manage.py
