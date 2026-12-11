@@ -38,6 +38,18 @@ class FakeSw:
         return list(ACTIVITIES.get(project, []))
 
 
+class MutableSw(FakeSw):
+    """活动清单可变的假客户端，用来验证缓存过期/强制刷新。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.acts = list(ACTIVITIES["惠民社区保障资金项目"])
+
+    async def activities(self, project: str) -> list[str]:
+        self.activity_calls.append(project)
+        return list(self.acts)
+
+
 def _handler(tmp_path: Path):
     store = SessionStore(str(tmp_path / "state.json"))
     return store, build_action_handler(sessions=store, catalog=Catalog(FakeSw()))
@@ -143,6 +155,45 @@ async def test_handler_never_raises_when_listing_fails(tmp_path: Path) -> None:
     reply = await handler(_event("menu"))
 
     assert reply is not None  # 取不到清单也要有回应
+
+
+@run_async
+async def test_catalog_reuses_list_within_ttl() -> None:
+    sw = MutableSw()
+    catalog = Catalog(sw, ttl=60)
+
+    await catalog.activities("惠民社区保障资金项目")
+    sw.acts.append("03-新活动")
+
+    assert "03-新活动" not in await catalog.activities("惠民社区保障资金项目")
+    assert len(sw.activity_calls) == 1
+
+
+@run_async
+async def test_catalog_list_expires_after_ttl() -> None:
+    sw = MutableSw()
+    catalog = Catalog(sw, ttl=0.0)
+
+    await catalog.activities("惠民社区保障资金项目")
+    sw.acts.append("03-新活动")
+
+    assert "03-新活动" in await catalog.activities("惠民社区保障资金项目")
+
+
+@run_async
+async def test_refresh_action_forces_refetch(tmp_path: Path) -> None:
+    sw = MutableSw()
+    store = SessionStore(str(tmp_path / "state.json"))
+    handler = build_action_handler(sessions=store, catalog=Catalog(sw))
+    store.set_project("feishu", "oc_1", "惠民社区保障资金项目")
+
+    await handler(_event("menu"))  # 先让清单进缓存
+    sw.acts.append("03-新活动")
+    reply = await handler(_event("refresh"))
+
+    assert reply is not None and reply.card is not None
+    assert "已刷新" in reply.text
+    assert "03-新活动" in json.dumps(reply.card, ensure_ascii=False)
 
 
 def test_selection_card_only_uses_supported_tags() -> None:

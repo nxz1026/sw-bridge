@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any
 
 from . import cards
@@ -18,33 +19,67 @@ from .sessions import SessionStore
 
 log = logging.getLogger("sw.bridge.actions")
 
+# 清单短缓存：卡片反复点开不该每次都打 API，但必须有上限。
+DEFAULT_TTL = 60.0
+
 
 class Catalog:
-    """项目 / 活动清单的取数口（测试里可以换成假实现）。"""
+    """项目 / 活动清单的取数口（测试里可以换成假实现）。
 
-    def __init__(self, client: Any) -> None:
+    缓存 60 秒后自动过期；``refresh=True`` 立即重取。之前这里是无上限的
+    进程内缓存，2026-12-11 现场：桥接连续跑了 1 天 16 小时，工作台里新建/
+    改名/删除的活动一直不反映到飞书下拉框。
+    """
+
+    def __init__(self, client: Any, *, ttl: float = DEFAULT_TTL) -> None:
         self.client = client
+        self.ttl = float(ttl)
         self._projects: list[str] | None = None
+        self._projects_at = 0.0
         self._activities: dict[str, list[str]] = {}
+        self._activities_at: dict[str, float] = {}
 
-    async def projects(self) -> list[str]:
-        if self._projects is None:
-            try:
-                self._projects = await self.client.projects()
-            except Exception:  # noqa: BLE001 - 取不到清单不该让交互挂掉
-                log.exception("拉项目清单失败")
+    def _stale(self, built_at: float) -> bool:
+        return time.monotonic() - built_at >= self.ttl
+
+    async def projects(self, *, refresh: bool = False) -> list[str]:
+        if (
+            not refresh
+            and self._projects is not None
+            and not self._stale(self._projects_at)
+        ):
+            return self._projects
+        try:
+            rows = list(await self.client.projects())
+            self._projects = rows
+            log.info("刷新项目清单：%d 个", len(rows))
+        except Exception:  # noqa: BLE001 - 取不到清单不该让交互挂掉
+            log.exception("拉项目清单失败")
+            if self._projects is None:
                 self._projects = []
+        self._projects_at = time.monotonic()
         return self._projects
 
-    async def activities(self, project: str | None) -> list[str]:
+    async def activities(
+        self, project: str | None, *, refresh: bool = False
+    ) -> list[str]:
         if not project:
             return []
-        if project not in self._activities:
-            try:
-                self._activities[project] = await self.client.activities(project)
-            except Exception:  # noqa: BLE001
-                log.exception("拉活动清单失败：%s", project)
-                self._activities[project] = []
+        cached = self._activities.get(project)
+        if (
+            not refresh
+            and cached is not None
+            and not self._stale(self._activities_at.get(project, 0.0))
+        ):
+            return cached
+        try:
+            rows = list(await self.client.activities(project))
+            self._activities[project] = rows
+            log.info("刷新活动清单：%s → %d 个", project, len(rows))
+        except Exception:  # noqa: BLE001 - 失败时保留上一次的好清单
+            log.exception("拉活动清单失败：%s", project)
+            self._activities.setdefault(project, [])
+        self._activities_at[project] = time.monotonic()
         return self._activities[project]
 
 
@@ -141,7 +176,8 @@ def build_action_handler(*, sessions: SessionStore, catalog: Catalog):
 
             if act == "refresh":
                 project, _ = _current(sessions, event)
-                activities = await catalog.activities(project)
+                projects = await catalog.projects(refresh=True)
+                activities = await catalog.activities(project, refresh=True)
                 return _reply_with(
                     sessions, event, catalog, projects, activities, note="已刷新"
                 )

@@ -58,6 +58,17 @@ def _now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
 
 
+def _age_seconds(stamp: str) -> float:
+    """缓存时间戳距今多少秒；解析不了按「无限旧」处理，宁可重建。"""
+    try:
+        generated = datetime.fromisoformat(str(stamp))
+    except (TypeError, ValueError):
+        return float("inf")
+    if generated.tzinfo is None:
+        generated = generated.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - generated).total_seconds()
+
+
 class Library:
     """把 ``SocialWorkClient`` 的只读数据聚合成统计快照。"""
 
@@ -85,7 +96,7 @@ class Library:
                 return self._snapshot  # type: ignore[return-value]
 
             if not refresh:
-                cached = self._load_disk()
+                cached = self._load_disk(max_age=self.ttl)
                 if cached is not None:
                     self._snapshot = cached
                     self._built_at = loop.time()
@@ -145,7 +156,7 @@ class Library:
 
     # ── 磁盘缓存 ──────────────────────────────────────────
 
-    def _load_disk(self) -> Snapshot | None:
+    def _load_disk(self, *, max_age: float | None = None) -> Snapshot | None:
         if not self.cache_path:
             return None
         try:
@@ -159,7 +170,15 @@ class Library:
             for row in raw.get("projects") or []:
                 activities = [ActivityStat(**a) for a in row.get("activities") or []]
                 projects.append(ProjectStat(row["project"], activities))
-            return Snapshot(raw.get("generated_at") or _now(), projects)
+            snapshot = Snapshot(raw.get("generated_at") or _now(), projects)
+            # 磁盘缓存也要看年龄：以前只要文件在就一直用，导致进程重启后
+            # 仍在回答几天前的统计（2026-12-11 现场：缓存停在 12-06）。
+            if max_age is not None and _age_seconds(snapshot.generated_at) > max_age:
+                log.info(
+                    "统计缓存已过期（生成于 %s），重建", snapshot.generated_at
+                )
+                return None
+            return snapshot
         except Exception as exc:  # noqa: BLE001 - 缓存坏了就重建
             log.warning("读取统计缓存失败：%s", exc)
             return None

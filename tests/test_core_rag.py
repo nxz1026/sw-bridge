@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from bridge.core.library import ActivityStat, Library, ProjectStat, Snapshot, totals
 from bridge.core.rag import Answerer, Retriever
 
@@ -103,6 +105,29 @@ def test_library_disk_cache_is_reused(tmp_path):
                     cache_path=str(tmp_path / "lib.json"))
     snapshot = _run(other.snapshot())
     assert snapshot.projects[0].project == "惠民项目"
+
+
+def test_library_disk_cache_expires(tmp_path):
+    path = tmp_path / "lib.json"
+    path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2020-01-01T00:00:00+08:00",
+                "projects": [{"project": "旧项目", "activities": []}],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    lib = Library(
+        FakeSw(projects=["新项目"], activities={}, details={}),
+        ttl=60,
+        cache_path=str(path),
+    )
+
+    snapshot = _run(lib.snapshot())
+
+    assert [p.project for p in snapshot.projects] == ["新项目"]
 
 
 def test_retriever_snippets_come_from_markdown():

@@ -325,6 +325,11 @@ def selection_card(
     else:
         elements.append(_md("<font color='grey'>该项目下没有活动目录</font>"))
 
+    elements.append(_hr())
+    elements += _button_rows(
+        [("刷新清单", {"act": "refresh", "name": ""}, False)], per_row=1
+    )
+
     if hint:
         elements.append(_note([hint]))
 
