@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable
 
 from ..adapters.base import Adapter, MessageHandler
 from . import cards, commands
+from .inbox import PendingInbox, StashedItem
 from .models import InboundMessage, Media, Reply
 from .pipeline import FileFlow, ImageFlow, LinkFlow, extract_wx_urls
 from .sessions import SessionStore
@@ -116,13 +117,61 @@ def build_handler(
     catalog: Any = None,
     asker: Any = None,
     link_flow: LinkFlow | None = None,
+    inbox: PendingInbox | None = None,
+    photo_debounce_seconds: float = 0.0,
+    notify: Any = None,
+    auto_field_note: bool = False,
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
+    photo_batches: dict[tuple[str, str], dict[str, Any]] = {}
+
+    async def _flush_photo_batch(key: tuple[str, str]) -> None:
+        await asyncio.sleep(photo_debounce_seconds)
+        batch = photo_batches.pop(key, None)
+        if not batch or notify is None:
+            return
+        adapter_name, chat_id = key
+        card = cards.batch_photo_card(
+            project=batch["project"],
+            activity=batch["activity"],
+            saved=batch["saved"],
+            skipped=batch["skipped"],
+            failed=batch["failed"],
+        )
+        txt = (
+            f"现场素材已收录（{batch['project']} / {batch['activity']}）："
+            f"新收录 {batch['saved']} 张，跳过重复 {batch['skipped']} 张"
+        )
+        await notify(adapter_name, chat_id, Reply(txt, card=card))
+
+    def _record_debounced_photo(
+        msg: InboundMessage, project: str, activity: str, reply: Reply
+    ) -> None:
+        key = (msg.adapter, msg.chat_id)
+        data = reply.data or {}
+        res = data.get("result") or {}
+        skipped = bool(res.get("skipped")) and not res.get("saved")
+        ok = bool(data.get("ok"))
+        b = photo_batches.get(key)
+        if b is None or b["project"] != project or b["activity"] != activity:
+            b = {"project": project, "activity": activity, "saved": 0, "skipped": 0, "failed": 0, "task": None}
+            photo_batches[key] = b
+        if skipped:
+            b["skipped"] += 1
+        elif ok:
+            b["saved"] += 1
+        else:
+            b["failed"] += 1
+        prev = b.get("task")
+        if prev is not None and not prev.done():
+            prev.cancel()
+        b["task"] = asyncio.create_task(_flush_photo_batch(key))
 
     async def handle(msg: InboundMessage) -> Reply | None:
         try:
             session = sessions.get(msg.adapter, msg.chat_id)
+            stale = sessions.is_stale(msg.adapter, msg.chat_id) if inbox is not None else False
             # 项目一旦在会话里选过，活动就以会话为准——哪怕它是空串
             # （点项目会刻意清空活动，防止照片串到旧活动目录）。
             project = session.project or default_project
@@ -132,7 +181,37 @@ def build_handler(
                 activity = session.activity or default_activity
 
             if msg.media:
-                return await _handle_media(
+                # 先收后问：未选定活动或会话超过 4 小时未互动时，先暂存素材并弹选活动卡片，绝不拒收丢图
+                if inbox is not None and (not project or not activity or stale):
+                    getter = _media_downloader(msg, download)
+                    stashed_cnt = 0
+                    for m in msg.media:
+                        raw_bytes = await _resolve(getter(m))
+                        stashed_cnt = inbox.stash(
+                            msg.adapter,
+                            msg.chat_id,
+                            StashedItem(kind=m.kind, data=raw_bytes, name=m.name or ""),
+                        )
+                    reason = (
+                        f"距上次互动已超 4 小时，为防传串活动已先暂存 {stashed_cnt} 项素材，请确认或重选活动："
+                        if stale
+                        else f"已先为你暂存 {stashed_cnt} 项素材，点选下方活动后自动一键全部入库："
+                    )
+                    projects_list = await catalog.projects() if catalog is not None else []
+                    acts_list = await catalog.activities(project) if (catalog is not None and project) else []
+                    return Reply(
+                        reason,
+                        card=cards.selection_card(
+                            projects=projects_list,
+                            activities=acts_list,
+                            project=project,
+                            activity=activity,
+                            hint=reason,
+                        ),
+                        data={"ok": True, "kind": "stashed", "count": stashed_cnt},
+                    )
+
+                res = await _handle_media(
                     msg,
                     project=project,
                     activity=activity,
@@ -144,6 +223,20 @@ def build_handler(
                     download=download,
                     transcribe=transcribe,
                 )
+                if session.updated_at:
+                    sessions.touch(msg.adapter, msg.chat_id)
+                if (
+                    photo_debounce_seconds > 0
+                    and notify is not None
+                    and len(msg.media) == 1
+                    and msg.media[0].kind == "image"
+                    and project
+                    and activity
+                    and (res.data or {}).get("kind") == "image"
+                ):
+                    _record_debounced_photo(msg, project, activity, res)
+                    return None
+                return res
 
             # 链接优先：文本里含公众号 URL 就走入库流水线（不依赖项目/活动）。
             # 放在指令解析之前——「入库 https://mp.weixin.qq.com/s/xxx」这种
@@ -159,6 +252,17 @@ def build_handler(
                 if asker is not None and looks_like_question(msg.text or ""):
                     return await _answer_reply(
                         msg.text or "", project=project, asker=asker
+                    )
+                # 现场免前缀自然模式：4 小时有效活动会话内，非问句普通文字自动记入现场速记
+                if auto_field_note and project and activity and not stale and (msg.text or "").strip():
+                    sessions.touch(msg.adapter, msg.chat_id)
+                    return await _handle_field_note(
+                        uploader=uploader,
+                        project=project,
+                        activity=activity,
+                        text=msg.text or "",
+                        source="feishu_text",
+                        dry_run=dry_run,
                     )
                 return Reply(
                     "没看懂这条消息。\n\n" + commands.render_help(),

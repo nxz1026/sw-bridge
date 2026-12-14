@@ -124,6 +124,8 @@ def build_action_handler(
     catalog: Catalog,
     uploader: Any = None,
     notify: Any = None,
+    inbox: Any = None,
+    flush_inbox: Any = None,
 ):
     """返回 ``ActionHandler``：吃 ``ActionEvent``，吐要回填的卡片。"""
 
@@ -207,6 +209,17 @@ def build_action_handler(
                         ),
                     )
                 sessions.set_activity(event.adapter, event.chat_id, name)
+                stashed_items = inbox.pop_all(event.adapter, event.chat_id) if inbox is not None else []
+                if stashed_items and flush_inbox is not None:
+                    import asyncio
+
+                    asyncio.create_task(
+                        flush_inbox(event.adapter, event.chat_id, project, name, stashed_items)
+                    )
+                    return _reply_with(
+                        sessions, event, catalog, projects, activities,
+                        note=f"活动已设为：{name}，正在自动归档暂存的 {len(stashed_items)} 项素材…",
+                    )
                 return _reply_with(
                     sessions, event, catalog, projects, activities,
                     note=f"活动已设为：{name}",

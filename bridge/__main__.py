@@ -165,6 +165,8 @@ def _make_handler(
     dry_run: bool = False,
     catalog=None,
     asker=None,
+    inbox=None,
+    notify=None,
 ):
     """把「按名字找适配器下载」注入给核心，核心因此不依赖具体适配器。"""
     by_name = {a.name: a for a in adapters}
@@ -193,6 +195,10 @@ def _make_handler(
         catalog=catalog,
         asker=asker,
         link_flow=_make_link_flow(cfg, dry_run=dry_run),
+        inbox=inbox,
+        photo_debounce_seconds=3.0 if not dry_run else 0.0,
+        notify=notify,
+        auto_field_note=True,
     )
 
 
@@ -204,11 +210,12 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
         logger.error("没有可启动的适配器，检查 config/bridge.toml")
         return 2
 
-    catalog = Catalog(_uploader(cfg))
-    asker = _make_asker(cfg)
-    handler = _make_handler(
-        cfg, sessions, adapters, dry_run=dry_run, catalog=catalog, asker=asker
-    )
+    from bridge.core import cards as _cards
+    from bridge.core.inbox import PendingInbox
+    from bridge.core.pipeline import FileFlow, ImageFlow
+    from bridge.core.runner import _today
+
+    inbox = PendingInbox()
     by_name = {a.name: a for a in adapters}
 
     async def notify(adapter_name: str, chat_id: str, reply: Reply) -> None:
@@ -223,11 +230,51 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
                 logger.warning("推送卡片失败，降级文本", exc_info=True)
         await adapter.send_markdown(chat_id, reply.text)
 
+    async def flush_inbox(adapter_name: str, chat_id: str, project: str, activity: str, items) -> None:
+        up = _uploader(cfg)
+        img_flow = ImageFlow(ocr=_ocr(), uploader=up, dry_run=dry_run)
+        f_flow = FileFlow(uploader=up, dry_run=dry_run)
+        saved = skipped = notes = failed = 0
+        adapter = by_name.get(adapter_name)
+        for it in items:
+            try:
+                if it.kind == "image":
+                    r = await img_flow.run(it.data, project=project, activity=activity, shot_date=_today())
+                    res = (r.data or {}).get("result") or {}
+                    if res.get("skipped") and not res.get("saved"):
+                        skipped += 1
+                    else:
+                        saved += 1
+                elif it.kind == "audio" and adapter is not None and hasattr(adapter, "transcribe"):
+                    txt = await adapter.transcribe(it.data)
+                    if txt:
+                        await up.add_field_note(project, activity, txt, source="feishu_voice")
+                        notes += 1
+                elif it.kind == "file":
+                    await f_flow.run(it.name or "文件", it.data, project=project, activity=activity)
+                    saved += 1
+            except Exception:
+                logger.exception("归档暂存素材失败 kind=%s", it.kind)
+                failed += 1
+        card = _cards.batch_photo_card(
+            project=project, activity=activity,
+            saved=saved, skipped=skipped, failed=failed, notes=notes,
+        )
+        await notify(adapter_name, chat_id, Reply(f"暂存素材已全部归档至 {project}/{activity}", card=card))
+
+    catalog = Catalog(_uploader(cfg))
+    asker = _make_asker(cfg)
+    handler = _make_handler(
+        cfg, sessions, adapters, dry_run=dry_run, catalog=catalog, asker=asker,
+        inbox=inbox, notify=notify,
+    )
     on_action = build_action_handler(
         sessions=sessions,
         catalog=catalog,
         uploader=_uploader(cfg),
         notify=notify,
+        inbox=inbox,
+        flush_inbox=flush_inbox,
     )
     logger.info("适配器：%s", ", ".join(a.name for a in adapters))
 

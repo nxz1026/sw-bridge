@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -21,12 +22,14 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 STATE_VERSION = 1
+DEFAULT_SESSION_TTL_SECONDS = 4 * 3600
 
 
 @dataclass
 class Session:
     project: str | None = None
     activity: str | None = None
+    updated_at: float = 0.0
 
 
 def _key(adapter: str, chat_id: str) -> str:
@@ -67,14 +70,35 @@ class SessionStore:
     def set_project(self, adapter: str, chat_id: str, project: str) -> Session:
         session = self.get(adapter, chat_id)
         session.project = project
+        session.updated_at = time.time()
         self.save()
         return session
 
     def set_activity(self, adapter: str, chat_id: str, activity: str) -> Session:
         session = self.get(adapter, chat_id)
         session.activity = activity
+        session.updated_at = time.time()
         self.save()
         return session
+
+    def touch(self, adapter: str, chat_id: str) -> Session:
+        session = self.get(adapter, chat_id)
+        session.updated_at = time.time()
+        self.save()
+        return session
+
+    def is_stale(
+        self,
+        adapter: str,
+        chat_id: str,
+        *,
+        ttl_seconds: float = DEFAULT_SESSION_TTL_SECONDS,
+    ) -> bool:
+        """超过 4 小时未互动的会话视为过期，发素材前需确认归属以防传串活动。"""
+        session = self.get(adapter, chat_id)
+        if not session.updated_at:
+            return False
+        return (time.time() - float(session.updated_at)) > float(ttl_seconds)
 
     # -- 已读进度 --------------------------------------------------------
 
@@ -89,6 +113,7 @@ class SessionStore:
 
     def to_dict(self) -> dict[str, Any]:
         sessions: dict[str, dict[str, str]] = {}
+        session_ts: dict[str, float] = {}
         for key, session in self._sessions.items():
             item: dict[str, str] = {}
             if session.project is not None:
@@ -96,11 +121,16 @@ class SessionStore:
             if session.activity is not None:
                 item["activity"] = session.activity
             sessions[key] = item
-        return {
+            if session.updated_at:
+                session_ts[key] = session.updated_at
+        out: dict[str, Any] = {
             "version": STATE_VERSION,
             "sessions": sessions,
             "read_pos": dict(self._read_pos),
         }
+        if session_ts:
+            out["session_ts"] = session_ts
+        return out
 
     def save(self) -> None:
         """原子写：先写同目录临时文件，再 ``os.replace`` 覆盖。"""
@@ -130,6 +160,7 @@ class SessionStore:
                 raise ValueError("状态文件顶层不是对象")
             sessions = raw.get("sessions") or {}
             read_pos = raw.get("read_pos") or {}
+            session_ts = raw.get("session_ts") or {}
             if not isinstance(sessions, dict) or not isinstance(read_pos, dict):
                 raise ValueError("sessions / read_pos 不是对象")
             for key, item in sessions.items():
@@ -137,9 +168,11 @@ class SessionStore:
                     continue
                 project = item.get("project")
                 activity = item.get("activity")
+                ts_val = session_ts.get(key) if isinstance(session_ts, dict) else None
                 self._sessions[str(key)] = Session(
                     project=project if isinstance(project, str) else None,
                     activity=activity if isinstance(activity, str) else None,
+                    updated_at=float(ts_val) if isinstance(ts_val, (int, float)) else 0.0,
                 )
             for key, pos in read_pos.items():
                 if isinstance(pos, int) and not isinstance(pos, bool):

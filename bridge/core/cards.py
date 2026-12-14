@@ -428,3 +428,40 @@ def brief_card(
         body=body,
         template=GREEN,
     )
+
+
+def batch_photo_card(
+    *,
+    project: str,
+    activity: str,
+    saved: int,
+    skipped: int = 0,
+    failed: int = 0,
+    notes: int = 0,
+) -> Card:
+    """多图防抖聚合后的极简进度卡（隐藏入库名/路径/批次等技术词，只讲社工关心的结果）。"""
+    parts: list[str] = []
+    if saved:
+        parts.append(f"新收录照片 **{saved}** 张")
+    if skipped:
+        parts.append(f"重复跳过 {skipped} 张")
+    if notes:
+        parts.append(f"现场速记 **{notes}** 条")
+    if failed:
+        parts.append(f"失败 {failed} 项")
+    summary = " · ".join(parts) or "已处理完成"
+    body: list[Card] = [
+        _md(f"**{project}** / **{activity}**\n{summary}"),
+    ]
+    body += _button_rows(
+        [
+            ("✨ 生成简报草稿", {"act": "generate_brief", "name": ""}, True),
+            ("切换活动", {"act": "menu", "name": ""}, False),
+        ],
+        per_row=2,
+    )
+    return card(
+        title="现场素材已收录",
+        body=body,
+        template=GREEN if not failed else ORANGE,
+    )
