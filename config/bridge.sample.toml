@@ -14,12 +14,15 @@ log_level = "INFO"
 base_url = "http://127.0.0.1:8001"
 # 也可不写，改用环境变量 SW_ADMIN_TOKEN
 token = ""
+# 公共知识库链接入库长期 Key（环境变量 SW_KB_API_KEY）
+kb_api_key = ""
+# 是否透传 X-Feishu-Open-Id 按飞书绑定账号隔离权限（环境变量 SW_PASS_USER_IDENTITY）
+pass_user_identity = false
 
 [feishu]
 enabled = true
-# long = 事件长连接（实时；要求该应用没有别的事件连接占着，否则报 online_instance_cnt=1）
-# poll = 轮询（5 秒延迟，任何应用都能用）——长连接灵了再改成 "long"
-transport = "poll"
+# long = 事件长连接（推荐，实时）；poll = 轮询
+transport = "long"
 # lark-cli 的 profile 名。用独立应用时先执行：
 #   lark-cli profile add --name lark-bridge --app-id cli_xxx --app-secret-stdin
 profile = "lark-bridge"
