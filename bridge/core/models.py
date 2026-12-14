@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 
-MediaKind = Literal["image", "file"]
+MediaKind = Literal["image", "file", "audio"]
 ChatType = Literal["p2p", "group"]
 
 

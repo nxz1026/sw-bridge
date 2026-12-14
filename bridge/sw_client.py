@@ -396,3 +396,55 @@ class SocialWorkClient:
                 data={"sub": sub or ""},
                 files={"file": (filename, source, content_type)},
             )
+
+    async def add_field_note(
+        self,
+        project: str,
+        activity: str,
+        text: str,
+        *,
+        source: str = "feishu_text",
+        tag: str = "",
+    ) -> dict[str, Any]:
+        """追加一条活动现场速记（文字或语音转文字），供写简报时作为一手事实注入。"""
+        project_seg = quote(project, safe="")
+        activity_seg = quote(activity, safe="")
+        return await self._request(
+            "POST",
+            f"/api/projects/{project_seg}/activities/{activity_seg}/field-notes",
+            json={"text": text, "source": source, "tag": tag},
+        )
+
+    async def list_field_notes(self, project: str, activity: str) -> dict[str, Any]:
+        """读取活动的全部现场速记。"""
+        project_seg = quote(project, safe="")
+        activity_seg = quote(activity, safe="")
+        return await self._request(
+            "GET",
+            f"/api/projects/{project_seg}/activities/{activity_seg}/field-notes",
+        )
+
+    async def run_brief_async(
+        self,
+        project: str,
+        activity: str,
+        *,
+        with_images: bool = True,
+        style: str = "",
+    ) -> dict[str, Any]:
+        """异步触发带图活动简报生成，立即返回 {task_id, status}。"""
+        body: dict[str, Any] = {
+            "project": project,
+            "activity": activity,
+            "task": "brief",
+            "with_images": bool(with_images),
+            "async": True,
+        }
+        if style:
+            body["style"] = style
+        return await self._request("POST", "/api/sw/run", json=body)
+
+    async def get_task(self, task_id: str) -> dict[str, Any]:
+        """查询异步任务状态（status / stage / percent / result / error）。"""
+        tid = quote(str(task_id), safe="")
+        return await self._request("GET", f"/api/sw/tasks/{tid}")

@@ -118,8 +118,46 @@ def _reply_with(
     )
 
 
-def build_action_handler(*, sessions: SessionStore, catalog: Catalog):
+def build_action_handler(
+    *,
+    sessions: SessionStore,
+    catalog: Catalog,
+    uploader: Any = None,
+    notify: Any = None,
+):
     """返回 ``ActionHandler``：吃 ``ActionEvent``，吐要回填的卡片。"""
+
+    async def _poll_and_push_brief(
+        adapter_name: str, chat_id: str, project: str, activity: str, task_id: str
+    ) -> None:
+        import asyncio
+
+        deadline = asyncio.get_running_loop().time() + 240.0
+        try:
+            while asyncio.get_running_loop().time() < deadline:
+                st = await uploader.get_task(task_id)
+                status = str((st or {}).get("status") or "")
+                if status == "done":
+                    res = st.get("result") if isinstance(st, dict) else {}
+                    reply = Reply(
+                        f"简报草稿已就绪：{(res or {}).get('path') or activity}",
+                        card=cards.brief_card(project=project, activity=activity, result=res),
+                    )
+                    if notify is not None:
+                        await notify(adapter_name, chat_id, reply)
+                    return
+                if status == "failed":
+                    err = str((st or {}).get("error") or "未知错误")
+                    reply = Reply(
+                        f"简报生成失败：{err}",
+                        card=cards.brief_card(project=project, activity=activity, error=err),
+                    )
+                    if notify is not None:
+                        await notify(adapter_name, chat_id, reply)
+                    return
+                await asyncio.sleep(2.5)
+        except Exception:  # noqa: BLE001 - 后台轮询不能炸主循环
+            log.exception("轮询简报异步任务失败 task_id=%s", task_id)
 
     async def handle(event: ActionEvent) -> Reply | None:
         try:
@@ -187,6 +225,36 @@ def build_action_handler(*, sessions: SessionStore, catalog: Catalog):
                 activities = await catalog.activities(project)
                 return _reply_with(
                     sessions, event, catalog, projects, activities
+                )
+
+            if act == "generate_brief":
+                import asyncio
+
+                project, activity = _current(sessions, event)
+                if not project or not activity:
+                    return Reply(
+                        "先选好项目和活动再生成简报",
+                        card=cards.problem_card(
+                            title="还不能生成简报",
+                            message="请先在卡片上选定项目和活动。",
+                            hint="点项目按钮并在下拉框选择活动。",
+                        ),
+                    )
+                if uploader is None:
+                    return Reply(
+                        "未配置社工 API 客户端",
+                        card=cards.error_card(message="uploader not configured"),
+                    )
+                submitted = await uploader.run_brief_async(project, activity, with_images=True)
+                task_id = str((submitted or {}).get("task_id") or "")
+                if task_id and notify is not None:
+                    asyncio.create_task(
+                        _poll_and_push_brief(event.adapter, event.chat_id, project, activity, task_id)
+                    )
+                return Reply(
+                    f"已提交带图简报生成（task_id={task_id}），完成后将自动推送至此聊天。",
+                    card=cards.brief_card(project=project, activity=activity, pending_task_id=task_id or "pending"),
+                    data={"kind": "brief_pending", "task_id": task_id, "project": project, "activity": activity},
                 )
 
             return Reply(

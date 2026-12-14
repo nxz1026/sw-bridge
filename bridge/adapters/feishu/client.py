@@ -200,7 +200,7 @@ class FeishuClient:
                 "--as", "bot",
                 "--message-id", message_id,
                 "--file-key", media.key,
-                "--type", media.kind,
+                "--type", "file" if media.kind == "audio" else media.kind,
                 "--output", str(dest),
             )
             if not dest.is_file():

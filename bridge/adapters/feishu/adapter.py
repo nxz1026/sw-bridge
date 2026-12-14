@@ -357,7 +357,7 @@ class FeishuAdapter(Adapter):
                 "--as", "bot",
                 "--message-id", message_id,
                 "--file-key", media.key,
-                "--type", media.kind,
+                "--type", "file" if media.kind == "audio" else media.kind,
                 "--output", str(dest),
             )
             if not dest.is_file():
@@ -372,6 +372,30 @@ class FeishuAdapter(Adapter):
         if not data:
             raise AdapterError(f"下载 {media.key} 得到空文件")
         return data
+
+    async def transcribe(self, audio_bytes: bytes, *, audio_format: str = "opus") -> str:
+        """调用飞书开放平台自带 speech_to_text 识别现场语音。"""
+        import base64
+        import uuid
+
+        payload = {
+            "speech": {"speech": base64.b64encode(audio_bytes).decode("ascii")},
+            "config": {
+                "file_id": uuid.uuid4().hex[:16],
+                "format": audio_format,
+                "engine_type": "16k_auto",
+            },
+        }
+        arg, path = self._card_arg(payload)
+        try:
+            data = await self.run(
+                "api", "POST", "/open-apis/speech_to_text/v1/speech/file_recognize",
+                "--as", "bot",
+                "--data", arg,
+            )
+        finally:
+            self._drop_file(path)
+        return str((data or {}).get("recognition_text") or "").strip()
 
     # ── 生命周期 ──────────────────────────────────────────
 

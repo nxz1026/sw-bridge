@@ -108,7 +108,10 @@ def status_card(
         body.append(_md(pending))
 
     elements = list(body)
-    elements += _button_rows([("选择项目 / 活动", {"act": "menu", "name": ""}, False)])
+    btns: list[tuple[str, dict[str, Any], bool]] = [("选择项目 / 活动", {"act": "menu", "name": ""}, False)]
+    if ready:
+        btns.append(("✨ 生成简报草稿", {"act": "generate_brief", "name": ""}, True))
+    elements += _button_rows(btns)
     return card(
         title="社工工作台 · 当前归属",
         subtitle="单聊上传 → OCR 改名 → 入库",
@@ -326,9 +329,10 @@ def selection_card(
         elements.append(_md("<font color='grey'>该项目下没有活动目录</font>"))
 
     elements.append(_hr())
-    elements += _button_rows(
-        [("刷新清单", {"act": "refresh", "name": ""}, False)], per_row=1
-    )
+    bottom_btns: list[tuple[str, dict[str, Any], bool]] = [("刷新清单", {"act": "refresh", "name": ""}, False)]
+    if project and activity:
+        bottom_btns.append(("✨ 生成简报草稿", {"act": "generate_brief", "name": ""}, True))
+    elements += _button_rows(bottom_btns, per_row=2 if len(bottom_btns) > 1 else 1)
 
     if hint:
         elements.append(_note([hint]))
@@ -338,5 +342,89 @@ def selection_card(
         body=elements,
         subtitle="点一下就行",
         template=BLUE,
-        footer=["换项目后请重新选活动", "选好后直接发图片或文档"],
+        footer=["换项目后请重新选活动", "选好后可直接发图片、语音速记或点按钮生成简报"],
+    )
+
+
+def field_note_card(
+    *,
+    project: str,
+    activity: str,
+    text: str,
+    source: str = "feishu_text",
+) -> Card:
+    """现场速记入库回执卡片（支持语音转文字与文字速记）。"""
+    src_label = "飞书语音转文字" if source == "feishu_voice" else "飞书现场文字"
+    body: list[Card] = [
+        _fields([("来源", src_label), ("项目", project), ("活动", activity)]),
+        _hr(),
+        _md(f"**已记录内容**：\n{text}"),
+    ]
+    body += _button_rows(
+        [
+            ("✨ 生成简报草稿", {"act": "generate_brief", "name": ""}, True),
+            ("切换项目 / 活动", {"act": "menu", "name": ""}, False),
+        ],
+        per_row=2,
+    )
+    return card(
+        title="已记入一线现场速记",
+        subtitle="写简报时将作为最高优先级一手事实引用",
+        body=body,
+        template=GREEN,
+    )
+
+
+def brief_card(
+    *,
+    project: str,
+    activity: str,
+    result: dict[str, Any] | None = None,
+    error: str | None = None,
+    pending_task_id: str | None = None,
+    public_url: str = "https://shegong.me",
+) -> Card:
+    """带图简报生成状态/结果卡片。"""
+    from urllib.parse import quote
+
+    act_url = (
+        f"{public_url.rstrip('/')}/app/#/project/{quote(project, safe='')}"
+        f"/activity/{quote(activity, safe='')}"
+    )
+    if pending_task_id:
+        body: list[Card] = [
+            _fields([("项目", project), ("活动", activity), ("任务号", f"`{pending_task_id}`")]),
+            _md("正在结合现场照片与一线现场速记生成带图简报，预计 30–60 秒，完成后将自动推送结果。"),
+        ]
+        return card(title="正在生成简报草稿…", body=body, template=BLUE)
+
+    if error:
+        body = [
+            _fields([("项目", project), ("活动", activity)]),
+            _md(f"**失败原因**：{error}"),
+            _md(f"[打开工作台查看]({act_url})"),
+        ]
+        return card(title="简报生成失败", body=body, template=RED)
+
+    res = result or {}
+    sc = res.get("self_check") if isinstance(res.get("self_check"), dict) else {}
+    score = sc.get("score")
+    imgs = res.get("images", 0)
+    path = str(res.get("path") or "")
+    preview = str(res.get("preview") or "").strip()[:260]
+    pairs: list[tuple[str, str]] = [
+        ("项目", project),
+        ("活动", activity),
+        ("文件", f"`{path}`" if path else "已落盘"),
+        ("配图", f"{imgs} 张" + (f" · 自检 {score} 分" if score is not None else "")),
+    ]
+    body = [_fields(pairs)]
+    if preview:
+        body += [_hr(), _md(f"**草稿节选**：\n{preview}…")]
+    body.append(_md(f"👉 [点击前往社工工作台在线审阅与下载]({act_url})"))
+    return card(
+        title="带图简报草稿已就绪",
+        subtitle="已自动引用现场速记与配图",
+        body=body,
+        template=GREEN,
     )

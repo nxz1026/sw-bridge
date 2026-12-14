@@ -175,6 +175,12 @@ def _make_handler(
             raise RuntimeError(f"没有适配器 {adapter_name}")
         return await adapter.download(media)
 
+    async def transcribe(adapter_name: str, audio_bytes: bytes) -> str:
+        adapter = by_name.get(adapter_name)
+        if adapter is None or not hasattr(adapter, "transcribe"):
+            raise RuntimeError(f"适配器 {adapter_name} 不支持语音识别")
+        return await adapter.transcribe(audio_bytes)
+
     return build_handler(
         sessions=sessions,
         ocr=_ocr(),
@@ -183,6 +189,7 @@ def _make_handler(
         default_activity=cfg.core.default_activity or None,
         dry_run=dry_run,
         download=download,
+        transcribe=transcribe,
         catalog=catalog,
         asker=asker,
         link_flow=_make_link_flow(cfg, dry_run=dry_run),
@@ -202,7 +209,26 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
     handler = _make_handler(
         cfg, sessions, adapters, dry_run=dry_run, catalog=catalog, asker=asker
     )
-    on_action = build_action_handler(sessions=sessions, catalog=catalog)
+    by_name = {a.name: a for a in adapters}
+
+    async def notify(adapter_name: str, chat_id: str, reply: Reply) -> None:
+        adapter = by_name.get(adapter_name)
+        if adapter is None:
+            return
+        if reply.card is not None and hasattr(adapter, "send_card"):
+            try:
+                await adapter.send_card(chat_id, reply.card)
+                return
+            except Exception:
+                logger.warning("推送卡片失败，降级文本", exc_info=True)
+        await adapter.send_markdown(chat_id, reply.text)
+
+    on_action = build_action_handler(
+        sessions=sessions,
+        catalog=catalog,
+        uploader=_uploader(cfg),
+        notify=notify,
+    )
     logger.info("适配器：%s", ", ".join(a.name for a in adapters))
 
     if once:

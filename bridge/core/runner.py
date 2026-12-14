@@ -21,6 +21,7 @@ from .sessions import SessionStore
 logger = logging.getLogger(__name__)
 
 Downloader = Callable[[str, Media], Awaitable[bytes] | bytes]
+Transcriber = Callable[[str, bytes], Awaitable[str] | str]
 
 
 DEFAULT_TZ = "Asia/Shanghai"
@@ -111,6 +112,7 @@ def build_handler(
     default_activity: str | None = None,
     dry_run: bool = False,
     download: Downloader | None = None,
+    transcribe: Transcriber | None = None,
     catalog: Any = None,
     asker: Any = None,
     link_flow: LinkFlow | None = None,
@@ -137,7 +139,10 @@ def build_handler(
                     session=session,
                     image_flow=image_flow,
                     file_flow=file_flow,
+                    uploader=uploader,
+                    dry_run=dry_run,
                     download=download,
+                    transcribe=transcribe,
                 )
 
             # 链接优先：文本里含公众号 URL 就走入库流水线（不依赖项目/活动）。
@@ -182,6 +187,22 @@ def build_handler(
                 ))
             if command.kind == "menu":
                 return await _menu_reply(session, msg, catalog)
+            if command.kind == "note":
+                return await _handle_field_note(
+                    uploader=uploader,
+                    project=project,
+                    activity=activity,
+                    text=command.value or "",
+                    source="feishu_text",
+                    dry_run=dry_run,
+                )
+            if command.kind == "gen_brief":
+                return await _handle_gen_brief(
+                    uploader=uploader,
+                    project=project,
+                    activity=activity,
+                    dry_run=dry_run,
+                )
             return Reply(commands.render_help(), card=cards.help_card())
         except Exception as exc:  # noqa: BLE001 - 契约要求永不抛
             logger.exception("处理消息失败：%s", msg.message_id)
@@ -189,6 +210,92 @@ def build_handler(
             return Reply(f"处理失败：{message}", card=cards.error_card(message=message))
 
     return handle
+
+
+async def _handle_field_note(
+    *,
+    uploader: Any,
+    project: str | None,
+    activity: str | None,
+    text: str,
+    source: str = "feishu_text",
+    dry_run: bool = False,
+) -> Reply:
+    if not project or not activity:
+        return Reply(
+            "还没选好项目和活动，无法记录现场速记。请先发「选择」选定活动。",
+            card=cards.problem_card(
+                title="还不能记速记",
+                message="现场速记需要同时选定项目和活动。",
+                hint="发送 `选择` 或 `项目 <名称>`、`活动 <名称>` 后再试。",
+            ),
+        )
+    clean = (text or "").strip()
+    if not clean:
+        return Reply(
+            "未识别到有效文字内容。",
+            card=cards.problem_card(title="内容为空", message="未识别到有效速记文字，请重试。"),
+        )
+    if dry_run:
+        return Reply(f"[演练] 将记录现场速记（{project}/{activity}）：{clean}")
+    await _resolve(uploader.add_field_note(project, activity, clean, source=source))
+    return Reply(
+        f"已记录现场速记（{project}/{activity}）：{clean}",
+        card=cards.field_note_card(project=project, activity=activity, text=clean, source=source),
+        data={"ok": True, "kind": "field_note", "project": project, "activity": activity, "text": clean, "source": source},
+    )
+
+
+async def _handle_gen_brief(
+    *,
+    uploader: Any,
+    project: str | None,
+    activity: str | None,
+    dry_run: bool = False,
+    poll_interval: float = 2.0,
+    timeout_seconds: float = 180.0,
+) -> Reply:
+    if not project or not activity:
+        return Reply(
+            "还没选好项目和活动，无法生成简报。请先发「选择」选定活动。",
+            card=cards.problem_card(
+                title="还不能生成简报",
+                message="生成简报需要同时选定项目和活动。",
+                hint="发送 `选择` 选定项目和活动后再试。",
+            ),
+        )
+    if dry_run:
+        return Reply(f"[演练] 将为 {project}/{activity} 异步生成带图简报草稿")
+    submitted = await _resolve(uploader.run_brief_async(project, activity, with_images=True))
+    task_id = str((submitted or {}).get("task_id") or "")
+    if not task_id:
+        return Reply(
+            "简报生成已提交但未返回 task_id",
+            card=cards.brief_card(project=project, activity=activity, result=submitted),
+        )
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    while asyncio.get_running_loop().time() < deadline:
+        st = await _resolve(uploader.get_task(task_id))
+        status = str((st or {}).get("status") or "")
+        if status == "done":
+            res = st.get("result") if isinstance(st, dict) else {}
+            return Reply(
+                f"简报草稿已生成：{(res or {}).get('path') or activity}",
+                card=cards.brief_card(project=project, activity=activity, result=res),
+                data={"ok": True, "kind": "brief", "task_id": task_id, "result": res},
+            )
+        if status == "failed":
+            err = str((st or {}).get("error") or "未知错误")
+            return Reply(
+                f"简报生成失败：{err}",
+                card=cards.brief_card(project=project, activity=activity, error=err),
+                data={"ok": False, "kind": "brief", "task_id": task_id, "error": err},
+            )
+        await asyncio.sleep(poll_interval)
+    return Reply(
+        f"简报仍在后台生成中（task_id={task_id}），请稍后前往工作台查看。",
+        card=cards.brief_card(project=project, activity=activity, pending_task_id=task_id),
+    )
 
 
 async def _handle_media(
@@ -199,14 +306,51 @@ async def _handle_media(
     session: Any,
     image_flow: ImageFlow,
     file_flow: FileFlow,
-    download: Downloader | None,
+    uploader: Any = None,
+    dry_run: bool = False,
+    download: Downloader | None = None,
+    transcribe: Transcriber | None = None,
 ) -> Reply:
     getter = _media_downloader(msg, download)
     replies: list[Reply] = []
 
     for media in msg.media:
         data = await _resolve(getter(media))
-        if media.kind == "image":
+        if media.kind == "audio":
+            if not project or not activity:
+                replies.append(
+                    Reply(
+                        "还没选好项目和活动，语音速记无法归档。\n\n" + commands.render_status(session),
+                        card=cards.problem_card(
+                            title="还不能记语音速记",
+                            message="语音速记需要项目和活动都选好才会入库。",
+                            hint="发送 `选择` 选定后再发语音。",
+                        ),
+                    )
+                )
+                continue
+            if transcribe is None:
+                replies.append(
+                    Reply(
+                        "当前适配器暂不支持语音转文字，请用 `速记 <内容>` 发送文字。",
+                        card=cards.problem_card(
+                            title="未启用语音识别",
+                            message="当前入口未配置语音转文字能力。",
+                            hint="可直接发送 `速记 今天来了 30 位居民…`。",
+                        ),
+                    )
+                )
+                continue
+            recognized = str(await _resolve(transcribe(msg.adapter, data)) or "").strip()
+            reply = await _handle_field_note(
+                uploader=uploader,
+                project=project,
+                activity=activity,
+                text=recognized,
+                source="feishu_voice",
+                dry_run=dry_run,
+            )
+        elif media.kind == "image":
             if not project or not activity:
                 replies.append(
                     Reply(

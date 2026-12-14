@@ -19,7 +19,7 @@ from typing import Literal
 from .sessions import Session
 
 CommandKind = Literal[
-    "set_project", "set_activity", "status", "help", "menu", "usage"
+    "set_project", "set_activity", "status", "help", "menu", "usage", "note", "gen_brief"
 ]
 
 _ALIASES: dict[str, CommandKind] = {
@@ -41,6 +41,14 @@ _ALIASES: dict[str, CommandKind] = {
     "help": "help",
     "?": "help",
     "？": "help",
+    "速记": "note",
+    "现场": "note",
+    "记录": "note",
+    "note": "note",
+    "简报": "gen_brief",
+    "生成简报": "gen_brief",
+    "出简报": "gen_brief",
+    "brief": "gen_brief",
 }
 
 # 关键字后面必须跟冒号或空白，避免把「项目管理」当成指令
@@ -77,7 +85,7 @@ def parse(text: str) -> Command | None:
             return None
         rest = ""
 
-    if kind in ("set_project", "set_activity"):
+    if kind in ("set_project", "set_activity", "note"):
         return Command(kind, rest) if rest else None
     return Command(kind)
 
@@ -87,11 +95,13 @@ def render_help() -> str:
         "可用指令：\n"
         "  项目 <名称>   切换当前项目\n"
         "  活动 <名称>   切换当前活动\n"
+        "  速记 <内容>   记录活动现场要点（写简报时优先引用）\n"
+        "  生成简报      一键异步生成带图活动简报草稿\n"
         "  状态          查看当前项目/活动\n"
         "  选择          弹出卡片选项目/活动\n"
         "  使用          看上手三步\n"
         "  帮助          显示本说明\n"
-        "也可以直接发图片（OCR 识别后改名入库）或文档（按扩展名入库）。"
+        "也可以直接发图片（OCR 改名入库）、语音（自动转文字记现场速记）或文档。"
     )
 
 

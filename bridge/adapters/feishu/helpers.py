@@ -16,6 +16,10 @@ IMAGE_RE = re.compile(r"\[(?:Image|图片)\s*:\s*(img_[A-Za-z0-9_\-]+)\]", re.I)
 FILE_RE = re.compile(
     r'<file\s+key="(file_[A-Za-z0-9_\-]+)"(?:\s+name="([^"]*)")?'
 )
+AUDIO_RE = re.compile(
+    r'<(?:audio|voice)\s+key="(file_[A-Za-z0-9_\-]+)"|\[(?:Audio|语音)\s*:\s*(file_[A-Za-z0-9_\-]+)\]',
+    re.I,
+)
 DATE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})")
 
 DEFAULT_TIMEOUT = 90.0
@@ -188,6 +192,11 @@ def _media_for(msg_type: str, rendered: str, data: dict | None) -> list[Media]:
             name = data.get("file_name") or data.get("name")
         if key:
             return [Media(kind="file", key=str(key), name=name or None)]
+    elif msg_type == "audio":
+        m = AUDIO_RE.search(rendered or "")
+        key = (m.group(1) or m.group(2)) if m else data.get("file_key")
+        if key:
+            return [Media(kind="audio", key=str(key))]
     return []
 
 
