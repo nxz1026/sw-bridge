@@ -222,7 +222,7 @@ def build_action_handler(
                     )
                 return _reply_with(
                     sessions, event, catalog, projects, activities,
-                    note=f"活动已设为：{name}",
+                    note=f"活动已设为：{name}（之后发的内容会归入这里，之前已收录的仍留在原活动）",
                 )
 
             if act == "refresh":

@@ -302,6 +302,11 @@ def build_handler(
                     if intent == "switch_activity":
                         return await _menu_reply(session, msg, catalog)
                     if intent == "query_kb" and asker is not None:
+                        if notify is not None:
+                            try:
+                                await notify(msg.adapter, msg.chat_id, Reply("正在翻台账核对，请稍等几秒…"))
+                            except Exception:
+                                pass
                         return await _answer_reply(msg.text or "", project=project, asker=asker)
                     if intent == "field_note" and has_active and auto_field_note:
                         sessions.touch(msg.adapter, msg.chat_id)
@@ -313,10 +318,13 @@ def build_handler(
                             source="feishu_text",
                             dry_run=dry_run,
                         )
-                    # 未命中任何明确意图或低置信：推极简 3 行使用说明卡
+                    # 未命中任何明确意图或低置信：推极简 3 行使用说明卡（顺带告知当前已选活动）
                     return Reply(
                         "我是社工现场助理：直接发照片/语音自动归档，问进度查缺件，或点按钮生成简报与提交审阅。",
-                        card=cards.quick_help_card(),
+                        card=cards.quick_help_card(
+                            project=project if not stale else None,
+                            activity=activity if not stale else None,
+                        ),
                         data={"kind": "quick_help"},
                     )
 

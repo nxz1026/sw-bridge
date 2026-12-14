@@ -400,7 +400,7 @@ def selection_card(
         subtitle="选定后直接发图、发语音或打字记录即可",
         template=GREEN if ready else BLUE,
         tags=[("采集中", GREEN)] if ready else [("待选活动", ORANGE)],
-        footer=["换项目后请重新选活动；4 小时未互动会自动提醒确认"],
+        footer=["换项目后请重新选活动；活动较多时可直接发「活动 名称」快速切换"],
     )
 
 
@@ -427,7 +427,7 @@ def field_note_card(
     )
     return card(
         title="已记入一线现场速记",
-        subtitle="写简报时将作为最高优先级一手事实引用",
+        subtitle="写简报时会优先把这条写进去",
         body=body,
         template=GREEN,
     )
@@ -576,15 +576,17 @@ def missing_card(
     activity: str,
     check_result: dict[str, Any],
 ) -> Card:
-    """15 项归档材料缺件核对卡片。"""
+    """归档材料缺件核对卡片（与跨活动台账统计统一口径：仅统计需提交项，不含不适用项）。"""
     items = check_result.get("items") or []
-    summary = check_result.get("summary") or {}
-    ok_cnt = int(summary.get("ok") or sum(1 for i in items if i.get("status") == "ok"))
-    total_cnt = int(summary.get("total") or len(items))
-    missing_items = [i for i in items if i.get("status") in ("missing", "partial")]
+    applicable = [i for i in items if i.get("status") in ("ok", "partial", "missing")]
+    na_cnt = max(0, len(items) - len(applicable))
+    ok_cnt = sum(1 for i in applicable if i.get("status") == "ok")
+    total_cnt = len(applicable) if applicable else int((check_result.get("summary") or {}).get("total") or 0)
+    missing_items = [i for i in applicable if i.get("status") in ("missing", "partial")]
+    na_note = f"（另有 {na_cnt} 项本次不适用）" if na_cnt else ""
 
     if not missing_items:
-        headline = f"**{project}** / **{activity}**\n全部 {total_cnt} 项归档材料已齐备，可以直接提交督导审阅。"
+        headline = f"**{project}** / **{activity}**\n全部 {total_cnt} 项需交材料已齐备{na_note}，可以直接提交督导审阅。"
         template = GREEN
         tags = [("材料齐备", GREEN)]
     else:
@@ -594,15 +596,15 @@ def missing_card(
         more = f" 等 {len(missing_items)} 项" if len(missing_items) > 5 else f"（共 {len(missing_items)} 项）"
         headline = (
             f"**{project}** / **{activity}**\n"
-            f"已齐 **{ok_cnt}/{total_cnt}** 项，还缺：**{top_names}**{more}"
+            f"已齐 **{ok_cnt}/{total_cnt}** 项{na_note}，还缺：**{top_names}**{more}"
         )
         template = ORANGE
         tags = [(f"缺 {len(missing_items)} 项", ORANGE)]
 
     body: list[Card] = [_md(headline)]
-    if items:
+    if applicable:
         detail_lines = []
-        for it in items:
+        for it in applicable:
             st = it.get("status")
             icon = "✅" if st == "ok" else ("⚠️" if st == "partial" else "❌")
             nm = it.get("name") or it.get("id") or ""
@@ -610,7 +612,7 @@ def missing_card(
             detail_lines.append(f"{icon} {nm}" + (f"（{hint}）" if hint else ""))
         body.append(
             _collapsible(
-                f"展开查看全部 {len(items)} 项核对明细",
+                f"展开查看全部 {len(applicable)} 项核对明细",
                 [_md("\n".join(detail_lines[:25]))],
                 expanded=False,
             )
@@ -674,7 +676,11 @@ def workflow_card(
     )
 
 
-def quick_help_card() -> Card:
+def quick_help_card(
+    *,
+    project: str | None = None,
+    activity: str | None = None,
+) -> Card:
     """未命中意图时的极简 3 行使用说明卡（面向一线社工，不堆技术指令）。"""
     body: list[Card] = [
         _md(
@@ -690,8 +696,14 @@ def quick_help_card() -> Card:
             per_row=2,
         ),
     ]
+    subtitle = (
+        f"当前正在采集：{project} / {activity}"
+        if (project and activity)
+        else "尚未选定活动，点下方按钮选一下即可"
+    )
     return card(
         title="我是社工现场助理，你可以直接这样用",
+        subtitle=subtitle,
         body=body,
         template=BLUE,
         tags=[("3 秒上手", BLUE)],

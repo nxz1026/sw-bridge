@@ -33,7 +33,7 @@ SYSTEM_PROMPT = """你是"社工工作台"的飞书移动端资料助理，只�
 规则：
 1. 结论先行：第一句话直接给结论，最多列 3 条要点（带活动名和关键数字），不要复述整张表。
 2. 零编造：数字、金额、日期只能来自【证据】；证据里没有就直说"库里没有这项数据"。
-3. 引用来源：用到正文片段时写明活动名和文件名。
+3. 说业务人话：绝不输出带下划线或后缀的内部技术文件名（如 `_07-资料索引.md`），统一称"台账统计"或"活动资料"。
 4. 移动端可扫读：中文口语化，简洁清晰，单条不超过 220 字。"""
 
 
@@ -221,7 +221,7 @@ class Retriever:
                 continue
             for item in (detail.get("files") or []):
                 name = str(item.get("name") or "")
-                if not name.endswith(".md") or len(out) >= self.max_snippets:
+                if not name.endswith(".md") or name.startswith("_") or len(out) >= self.max_snippets:
                     continue
                 text = await self._read_md(a.project, a.activity, name)
                 if not text:
