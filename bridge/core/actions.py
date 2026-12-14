@@ -270,6 +270,54 @@ def build_action_handler(
                     data={"kind": "brief_pending", "task_id": task_id, "project": project, "activity": activity},
                 )
 
+            if act == "check_missing":
+                project, activity = _current(sessions, event)
+                if not project or not activity:
+                    return Reply(
+                        "先选好项目和活动再查缺件",
+                        card=cards.problem_card(
+                            title="还不能查缺件",
+                            message="请先选定项目和活动。",
+                            hint="点下方项目按钮并从下拉框选活动。",
+                        ),
+                    )
+                if uploader is None:
+                    return Reply(
+                        "未配置社工 API 客户端",
+                        card=cards.error_card(message="uploader not configured"),
+                    )
+                chk = await uploader.check_activity(project, activity)
+                return Reply(
+                    f"已完成 {project}/{activity} 缺件核对",
+                    card=cards.missing_card(project=project, activity=activity, check_result=chk),
+                    data={"kind": "missing", "project": project, "activity": activity, "check": chk},
+                )
+
+            if act == "submit_review":
+                project, activity = _current(sessions, event)
+                if not project or not activity:
+                    return Reply(
+                        "先选好项目和活动再提交督导审阅",
+                        card=cards.problem_card(
+                            title="还不能提交审阅",
+                            message="请先选定项目和活动。",
+                            hint="点项目按钮并在下拉框选择活动。",
+                        ),
+                    )
+                if uploader is None:
+                    return Reply(
+                        "未配置社工 API 客户端",
+                        card=cards.error_card(message="uploader not configured"),
+                    )
+                res = await uploader.submit_workflow(project, activity, ai_precheck=True)
+                wf = res.get("workflow") if isinstance(res, dict) and isinstance(res.get("workflow"), dict) else (res or {})
+                pre = res.get("precheck") if isinstance(res, dict) else None
+                return Reply(
+                    f"已提交 {project}/{activity} 督导审阅",
+                    card=cards.workflow_card(project=project, activity=activity, workflow=wf, precheck=pre),
+                    data={"kind": "workflow", "project": project, "activity": activity, "result": res},
+                )
+
             return Reply(
                 f"不认识的卡片操作：{act}",
                 card=cards.error_card(message=f"unknown action: {act}"),

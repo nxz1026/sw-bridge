@@ -183,6 +183,10 @@ def _make_handler(
             raise RuntimeError(f"适配器 {adapter_name} 不支持语音识别")
         return await adapter.transcribe(audio_bytes)
 
+    from bridge.core.decision import DecisionRouter
+
+    decision_router = DecisionRouter(llm_client=getattr(asker, "llm", None))
+
     return build_handler(
         sessions=sessions,
         ocr=_ocr(),
@@ -199,6 +203,7 @@ def _make_handler(
         photo_debounce_seconds=3.0 if not dry_run else 0.0,
         notify=notify,
         auto_field_note=True,
+        decision_router=decision_router,
     )
 
 
@@ -235,16 +240,35 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
         img_flow = ImageFlow(ocr=_ocr(), uploader=up, dry_run=dry_run)
         f_flow = FileFlow(uploader=up, dry_run=dry_run)
         saved = skipped = notes = failed = 0
+        activity_photos = material_photos = invoices = 0
+        files_detail: list[str] = []
         adapter = by_name.get(adapter_name)
         for it in items:
             try:
                 if it.kind == "image":
-                    r = await img_flow.run(it.data, project=project, activity=activity, shot_date=_today())
-                    res = (r.data or {}).get("result") or {}
+                    r = await img_flow.run(
+                        it.data, project=project, activity=activity, shot_date=_today(), filename=it.name or ""
+                    )
+                    rdata = r.data or {}
+                    res = rdata.get("result") or {}
+                    cat = str(rdata.get("category") or "activity")
+                    renamed = str(rdata.get("renamed") or it.name or "")
                     if res.get("skipped") and not res.get("saved"):
                         skipped += 1
                     else:
                         saved += 1
+                        if cat == "invoice":
+                            invoices += 1
+                            if renamed:
+                                files_detail.append(f"[发票] {renamed}")
+                        elif cat == "material":
+                            material_photos += 1
+                            if renamed:
+                                files_detail.append(f"[物资照] {renamed}")
+                        else:
+                            activity_photos += 1
+                            if renamed:
+                                files_detail.append(f"[活动照] {renamed}")
                 elif it.kind == "audio" and adapter is not None and hasattr(adapter, "transcribe"):
                     txt = await adapter.transcribe(it.data)
                     if txt:
@@ -253,12 +277,22 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
                 elif it.kind == "file":
                     await f_flow.run(it.name or "文件", it.data, project=project, activity=activity)
                     saved += 1
+                    if it.name:
+                        files_detail.append(f"[文档] {it.name}")
             except Exception:
                 logger.exception("归档暂存素材失败 kind=%s", it.kind)
                 failed += 1
         card = _cards.batch_photo_card(
-            project=project, activity=activity,
-            saved=saved, skipped=skipped, failed=failed, notes=notes,
+            project=project,
+            activity=activity,
+            saved=saved,
+            skipped=skipped,
+            failed=failed,
+            notes=notes,
+            activity_photos=activity_photos,
+            material_photos=material_photos,
+            invoices=invoices,
+            files_detail=files_detail,
         )
         await notify(adapter_name, chat_id, Reply(f"暂存素材已全部归档至 {project}/{activity}", card=card))
 

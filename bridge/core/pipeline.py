@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from ..naming import make_photo_name
+from .decision import classify_document_rule, classify_photo_rule
 from .models import Reply
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,7 @@ class ImageFlow:
         project: str,
         activity: str,
         shot_date: str,
+        filename: str = "",
     ) -> Reply:
         text = await _maybe_thread(self.ocr.recognize_text, media_bytes)
         text = (text or "").strip()
@@ -107,22 +109,37 @@ class ImageFlow:
             text, shot_date, fallback=_fallback_name(project, activity)
         )
         preview = text[:80] if text else "（无）"
+        category = classify_photo_rule(text, filename or name)
 
         if self.dry_run:
             return Reply(
-                f"[演练] 将入库：{name}\n"
+                f"[演练] 将入库：{name}（分类：{category}）\n"
                 f"识别文字：{preview}\n"
                 f"项目：{project}\n"
-                f"活动：{activity}"
+                f"活动：{activity}",
+                data={"ok": True, "kind": "image", "category": category, "renamed": name},
             )
 
-        result = await _upload_photos(
-            self.uploader,
-            project,
-            activity,
-            [(name, media_bytes, _content_type(name))],
-            shot_date,
-        )
+        if category == "invoice" and hasattr(self.uploader, "upload_activity_bytes"):
+            result = await _call(
+                self.uploader.upload_activity_bytes(
+                    project, activity, name, media_bytes, "12-发票"
+                )
+            )
+        elif category == "material" and hasattr(self.uploader, "upload_activity_bytes"):
+            result = await _call(
+                self.uploader.upload_activity_bytes(
+                    project, activity, name, media_bytes, "10-物资照片资料"
+                )
+            )
+        else:
+            result = await _upload_photos(
+                self.uploader,
+                project,
+                activity,
+                [(name, media_bytes, _content_type(name))],
+                shot_date,
+            )
         return Reply(
             f"已入库：{name}\n"
             f"识别文字：{preview}\n"
@@ -131,6 +148,7 @@ class ImageFlow:
             data={
                 "ok": True,
                 "kind": "image",
+                "category": category,
                 "renamed": name,
                 "preview": preview,
                 "project": project,
@@ -175,7 +193,8 @@ class FileFlow:
         if ext not in self.ALLOWED_EXTS:
             return Reply(f"不支持的文件类型：{ext or '（无扩展名）'}")
 
-        target = f"活动目录/{self.MISC_SUBDIR}" if activity else "项目根/报告或其他"
+        subdir = classify_document_rule(name) if activity else ""
+        target = f"活动目录/{subdir}" if activity else "项目根/报告或其他"
         if self.dry_run:
             return Reply(
                 f"[演练] 将入库：{name} → {target}\n"
@@ -188,7 +207,7 @@ class FileFlow:
             path.write_bytes(data)
             if activity:
                 result = await _upload_activity(
-                    self.uploader, project, activity, str(path), self.MISC_SUBDIR
+                    self.uploader, project, activity, str(path), subdir
                 )
             else:
                 result = await _call(

@@ -48,6 +48,43 @@ def _fields(pairs: Iterable[tuple[str, str]]) -> Card:
     return {"tag": "column_set", "flex_mode": "none", "columns": rows + vals}
 
 
+def _text_tag(text: str, color: str = BLUE) -> Card:
+    return {
+        "tag": "text_tag",
+        "text": {"tag": "plain_text", "content": text},
+        "color": color,
+    }
+
+
+def _collapsible(
+    title: str,
+    elements: list[Card],
+    *,
+    expanded: bool = False,
+) -> Card:
+    """飞书卡片 2.0 折叠面板（隐藏技术细节/次要操作，保持主视图清爽）。"""
+    return {
+        "tag": "collapsible_panel",
+        "expanded": bool(expanded),
+        "background_color": "grey",
+        "header": {
+            "title": {"tag": "markdown", "content": title},
+            "icon": {"tag": "standard_icon", "token": "down-bold_outlined"},
+        },
+        "elements": elements,
+    }
+
+
+def _url_button(text: str, url: str, *, kind: str = "primary") -> Card:
+    """飞书卡片 2.0 原生跳转按钮（open_url）。"""
+    return {
+        "tag": "button",
+        "text": {"tag": "plain_text", "content": text},
+        "type": kind,
+        "behaviors": [{"type": "open_url", "default_url": url}],
+    }
+
+
 def card(
     *,
     title: str,
@@ -55,14 +92,18 @@ def card(
     template: str = BLUE,
     subtitle: str | None = None,
     footer: Iterable[str] = (),
+    tags: Iterable[tuple[str, str]] = (),
 ) -> Card:
-    """拼一张卡片。``body`` 是 ``elements`` 列表。"""
+    """拼一张卡片。``body`` 是 ``elements`` 列表；``tags`` 最多 3 个状态徽章。"""
     header: Card = {
         "title": {"tag": "plain_text", "content": title},
         "template": template,
     }
     if subtitle:
         header["subtitle"] = {"tag": "plain_text", "content": subtitle}
+    tag_list = [_text_tag(t, c) for t, c in list(tags)[:3] if t]
+    if tag_list:
+        header["text_tag_list"] = tag_list
 
     elements = list(body)
     footer_lines = [line for line in footer if line]
@@ -329,20 +370,37 @@ def selection_card(
         elements.append(_md("<font color='grey'>该项目下没有活动目录</font>"))
 
     elements.append(_hr())
-    bottom_btns: list[tuple[str, dict[str, Any], bool]] = [("刷新清单", {"act": "refresh", "name": ""}, False)]
     if project and activity:
-        bottom_btns.append(("✨ 生成简报草稿", {"act": "generate_brief", "name": ""}, True))
-    elements += _button_rows(bottom_btns, per_row=2 if len(bottom_btns) > 1 else 1)
+        elements += _button_rows(
+            [
+                ("✨ 生成简报", {"act": "generate_brief", "name": ""}, True),
+                ("📋 查缺件", {"act": "check_missing", "name": ""}, False),
+                ("📤 提交审阅", {"act": "submit_review", "name": ""}, False),
+            ],
+            per_row=3,
+        )
+    elements.append(
+        _collapsible(
+            "更多操作（刷新清单 / 绑定账号）",
+            [
+                *_button_rows([("刷新项目与活动清单", {"act": "refresh", "name": ""}, False)], per_row=1),
+                _url_button("绑定社工工作台账号", "https://shegong.me/app/#/settings/credentials", kind="default"),
+            ],
+            expanded=False,
+        )
+    )
 
     if hint:
         elements.append(_note([hint]))
 
+    ready = bool(project and activity)
     return card(
         title="选择项目和活动",
         body=elements,
-        subtitle="点一下就行",
-        template=BLUE,
-        footer=["换项目后请重新选活动", "选好后可直接发图片、语音速记或点按钮生成简报"],
+        subtitle="选定后直接发图、发语音或打字记录即可",
+        template=GREEN if ready else BLUE,
+        tags=[("采集中", GREEN)] if ready else [("待选活动", ORANGE)],
+        footer=["换项目后请重新选活动；4 小时未互动会自动提醒确认"],
     )
 
 
@@ -411,22 +469,42 @@ def brief_card(
     score = sc.get("score")
     imgs = res.get("images", 0)
     path = str(res.get("path") or "")
-    preview = str(res.get("preview") or "").strip()[:260]
-    pairs: list[tuple[str, str]] = [
-        ("项目", project),
-        ("活动", activity),
-        ("文件", f"`{path}`" if path else "已落盘"),
-        ("配图", f"{imgs} 张" + (f" · 自检 {score} 分" if score is not None else "")),
+    preview = str(res.get("preview") or "").strip()[:320]
+    tags: list[tuple[str, str]] = [(f"配图 {imgs} 张", GREEN)]
+    if score is not None:
+        tags.append((f"自检 {score} 分", BLUE if score >= 80 else ORANGE))
+
+    body = [
+        _md(f"**{project}** / **{activity}**\n已生成带图简报草稿" + (f"（`{path}`）" if path else "")),
     ]
-    body = [_fields(pairs)]
     if preview:
-        body += [_hr(), _md(f"**草稿节选**：\n{preview}…")]
-    body.append(_md(f"👉 [点击前往社工工作台在线审阅与下载]({act_url})"))
+        body.append(_collapsible("展开查看草稿节选", [_md(preview + "…")], expanded=False))
+    body.append(
+        {
+            "tag": "column_set",
+            "flex_mode": "bisect",
+            "columns": [
+                {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 1,
+                    "elements": [_url_button("打开工作台审阅", act_url, kind="primary")],
+                },
+                {
+                    "tag": "column",
+                    "width": "weighted",
+                    "weight": 1,
+                    "elements": [_button("📤 提交督导审阅", value={"act": "submit_review", "name": ""}, kind="default")],
+                },
+            ],
+        }
+    )
     return card(
         title="带图简报草稿已就绪",
         subtitle="已自动引用现场速记与配图",
         body=body,
         template=GREEN,
+        tags=tags,
     )
 
 
@@ -438,11 +516,25 @@ def batch_photo_card(
     skipped: int = 0,
     failed: int = 0,
     notes: int = 0,
+    activity_photos: int = 0,
+    material_photos: int = 0,
+    invoices: int = 0,
+    files_detail: Iterable[str] = (),
 ) -> Card:
-    """多图防抖聚合后的极简进度卡（隐藏入库名/路径/批次等技术词，只讲社工关心的结果）。"""
+    """多图防抖聚合后的极简进度卡（隐藏入库名/路径/批次，明细收入折叠面板）。"""
     parts: list[str] = []
-    if saved:
-        parts.append(f"新收录照片 **{saved}** 张")
+    if activity_photos or material_photos or invoices:
+        if activity_photos:
+            parts.append(f"活动照 **{activity_photos}** 张")
+        if material_photos:
+            parts.append(f"物资照 **{material_photos}** 张")
+        if invoices:
+            parts.append(f"发票 **{invoices}** 张")
+        other_saved = max(0, saved - activity_photos - material_photos - invoices)
+        if other_saved:
+            parts.append(f"其他文件 **{other_saved}** 份")
+    elif saved:
+        parts.append(f"新收录 **{saved}** 项")
     if skipped:
         parts.append(f"重复跳过 {skipped} 张")
     if notes:
@@ -453,15 +545,169 @@ def batch_photo_card(
     body: list[Card] = [
         _md(f"**{project}** / **{activity}**\n{summary}"),
     ]
+    detail_lines = [line for line in files_detail if line]
+    if detail_lines:
+        body.append(
+            _collapsible(
+                f"查看本次入库明细（{len(detail_lines)} 项）",
+                [_md("\n".join(f"• {line}" for line in detail_lines[:20]))],
+                expanded=False,
+            )
+        )
     body += _button_rows(
         [
-            ("✨ 生成简报草稿", {"act": "generate_brief", "name": ""}, True),
+            ("✨ 生成简报", {"act": "generate_brief", "name": ""}, True),
+            ("📋 查缺件", {"act": "check_missing", "name": ""}, False),
             ("切换活动", {"act": "menu", "name": ""}, False),
         ],
-        per_row=2,
+        per_row=3,
     )
     return card(
         title="现场素材已收录",
         body=body,
         template=GREEN if not failed else ORANGE,
+        tags=[("已收录", GREEN if not failed else ORANGE)],
+    )
+
+
+def missing_card(
+    *,
+    project: str,
+    activity: str,
+    check_result: dict[str, Any],
+) -> Card:
+    """15 项归档材料缺件核对卡片。"""
+    items = check_result.get("items") or []
+    summary = check_result.get("summary") or {}
+    ok_cnt = int(summary.get("ok") or sum(1 for i in items if i.get("status") == "ok"))
+    total_cnt = int(summary.get("total") or len(items))
+    missing_items = [i for i in items if i.get("status") in ("missing", "partial")]
+
+    if not missing_items:
+        headline = f"**{project}** / **{activity}**\n全部 {total_cnt} 项归档材料已齐备，可以直接提交督导审阅。"
+        template = GREEN
+        tags = [("材料齐备", GREEN)]
+    else:
+        top_names = "、".join(
+            str(i.get("name") or i.get("id") or "") for i in missing_items[:5]
+        )
+        more = f" 等 {len(missing_items)} 项" if len(missing_items) > 5 else f"（共 {len(missing_items)} 项）"
+        headline = (
+            f"**{project}** / **{activity}**\n"
+            f"已齐 **{ok_cnt}/{total_cnt}** 项，还缺：**{top_names}**{more}"
+        )
+        template = ORANGE
+        tags = [(f"缺 {len(missing_items)} 项", ORANGE)]
+
+    body: list[Card] = [_md(headline)]
+    if items:
+        detail_lines = []
+        for it in items:
+            st = it.get("status")
+            icon = "✅" if st == "ok" else ("⚠️" if st == "partial" else "❌")
+            nm = it.get("name") or it.get("id") or ""
+            hint = it.get("detail") or it.get("hint") or ""
+            detail_lines.append(f"{icon} {nm}" + (f"（{hint}）" if hint else ""))
+        body.append(
+            _collapsible(
+                f"展开查看全部 {len(items)} 项核对明细",
+                [_md("\n".join(detail_lines[:25]))],
+                expanded=False,
+            )
+        )
+
+    body += _button_rows(
+        [
+            ("✨ 生成简报", {"act": "generate_brief", "name": ""}, bool(missing_items)),
+            ("📤 提交督导审阅", {"act": "submit_review", "name": ""}, not missing_items),
+        ],
+        per_row=2,
+    )
+    return card(
+        title="活动材料缺件核对",
+        body=body,
+        template=template,
+        tags=tags,
+    )
+
+
+def workflow_card(
+    *,
+    project: str,
+    activity: str,
+    workflow: dict[str, Any],
+    precheck: dict[str, Any] | None = None,
+    public_url: str = "https://shegong.me",
+) -> Card:
+    """提交督导审阅结果 + AI 质检预审卡片。"""
+    from urllib.parse import quote
+
+    act_url = (
+        f"{public_url.rstrip('/')}/app/#/project/{quote(project, safe='')}"
+        f"/activity/{quote(activity, safe='')}"
+    )
+    status = str(workflow.get("status") or "submitted")
+    pre = precheck or workflow.get("precheck") or {}
+    verdict = str(pre.get("verdict") or "")
+    issues = pre.get("issues") or []
+    ready_flag = verdict != "needs_fix" and not issues
+
+    lines = [f"**{project}** / **{activity}**\n审阅状态：**{status}**"]
+    if pre:
+        v_text = "通过，可直接送审" if ready_flag else "发现待补项，建议先补齐"
+        lines.append(f"AI 预审结论：{v_text}")
+    body: list[Card] = [_md("\n".join(lines))]
+    if issues:
+        body.append(
+            _collapsible(
+                f"查看 AI 预审发现的 {len(issues)} 条问题",
+                [_md("\n".join(f"• {item}" for item in issues[:15]))],
+                expanded=True,
+            )
+        )
+    body.append(_url_button("前往工作台查看审阅进度", act_url, kind="primary"))
+    return card(
+        title="已提交督导审阅" if ready_flag else "提交前发现待补项",
+        body=body,
+        template=GREEN if ready_flag else ORANGE,
+        tags=[("待督导审阅", GREEN)] if ready_flag else [("建议先补齐", ORANGE)],
+    )
+
+
+def quick_help_card() -> Card:
+    """未命中意图时的极简 3 行使用说明卡（面向一线社工，不堆技术指令）。"""
+    body: list[Card] = [
+        _md(
+            "1. **传现场素材**：直接发照片、语音或文档（没选活动会自动暂存，点一下全归档）\n"
+            "2. **问进度查缺件**：直接问，如「还缺什么」「惠民还有几场未做」\n"
+            "3. **出简报送审**：点下方按钮或说「生成简报」「提交审阅」"
+        ),
+        *_button_rows(
+            [
+                ("选择项目 / 活动", {"act": "menu", "name": ""}, True),
+                ("📋 查当前活动缺件", {"act": "check_missing", "name": ""}, False),
+            ],
+            per_row=2,
+        ),
+    ]
+    return card(
+        title="我是社工现场助理，你可以直接这样用",
+        body=body,
+        template=BLUE,
+        tags=[("3 秒上手", BLUE)],
+    )
+
+
+def bind_prompt_card(*, public_url: str = "https://shegong.me") -> Card:
+    """未绑定飞书账号时的引导卡。"""
+    url = f"{public_url.rstrip('/')}/app/#/settings/credentials"
+    body: list[Card] = [
+        _md("你的飞书账号尚未绑定社工工作台，绑定后才能按个人项目权限安全操作。"),
+        _url_button("前往工作台绑定飞书账号", url, kind="primary"),
+    ]
+    return card(
+        title="请先绑定社工工作台账号",
+        body=body,
+        template=ORANGE,
+        tags=[("待绑定", ORANGE)],
     )

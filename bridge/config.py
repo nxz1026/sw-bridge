@@ -52,6 +52,8 @@ class SwConfig:
     #: 公共知识库入库用的长期 API Key（x-api-key 头，不过期）。
     #: 走 /api/kb/public/*；留空则链接入库功能关闭。
     kb_api_key: str = ""
+    #: 是否透传 X-Feishu-Open-Id 让工作台按飞书绑定账号隔离权限（默认关闭，兼容旧单人模式）。
+    pass_user_identity: bool = False
 
 
 @dataclass
@@ -197,11 +199,18 @@ def load(path: str | None = None) -> Config:
         default_activity=_text(core_raw, "default_activity", "BRIDGE_DEFAULT_ACTIVITY"),
         log_level=_text(core_raw, "log_level", None, "INFO").upper() or "INFO",
     )
+    env_pass_id = os.environ.get("SW_PASS_USER_IDENTITY", "").strip().lower()
+    pass_id = (
+        env_pass_id in {"1", "true", "yes", "on"}
+        if env_pass_id
+        else _flag(sw_raw, "pass_user_identity", False)
+    )
     sw = SwConfig(
         base_url=_text(sw_raw, "base_url", "SW_API_BASE", DEFAULT_BASE_URL)
         or DEFAULT_BASE_URL,
         token=_text(sw_raw, "token", "SW_ADMIN_TOKEN"),
         kb_api_key=_text(sw_raw, "kb_api_key", "SW_KB_API_KEY"),
+        pass_user_identity=pass_id,
     )
     feishu = FeishuConfig(
         enabled=_flag(feishu_raw, "enabled", True),

@@ -177,9 +177,9 @@ async def test_file_flow_with_activity_uploads_to_activity_dir() -> None:
 
     assert "文档已入库：签到表.xlsx" in reply.text
     assert "活动：端午活动" in reply.text
-    # 文档不猜编号，统一进「13-其他佐证」
+    # v2.1 智能文档分流：「签到表.xlsx」直入 03-签到表
     assert uploader.activity_calls == [
-        ("惠民", "端午活动", "签到表.xlsx", b"xlsx-bytes", "13-其他佐证")
+        ("惠民", "端午活动", "签到表.xlsx", b"xlsx-bytes", "03-签到表")
     ]
     assert uploader.project_calls == []
 

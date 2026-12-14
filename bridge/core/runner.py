@@ -121,6 +121,7 @@ def build_handler(
     photo_debounce_seconds: float = 0.0,
     notify: Any = None,
     auto_field_note: bool = False,
+    decision_router: Any = None,
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
@@ -138,6 +139,10 @@ def build_handler(
             saved=batch["saved"],
             skipped=batch["skipped"],
             failed=batch["failed"],
+            activity_photos=batch["activity_photos"],
+            material_photos=batch["material_photos"],
+            invoices=batch["invoices"],
+            files_detail=batch["files_detail"],
         )
         txt = (
             f"现场素材已收录（{batch['project']} / {batch['activity']}）："
@@ -153,14 +158,39 @@ def build_handler(
         res = data.get("result") or {}
         skipped = bool(res.get("skipped")) and not res.get("saved")
         ok = bool(data.get("ok"))
+        cat = str(data.get("category") or "activity")
+        renamed = str(data.get("renamed") or "")
         b = photo_batches.get(key)
         if b is None or b["project"] != project or b["activity"] != activity:
-            b = {"project": project, "activity": activity, "saved": 0, "skipped": 0, "failed": 0, "task": None}
+            b = {
+                "project": project,
+                "activity": activity,
+                "saved": 0,
+                "skipped": 0,
+                "failed": 0,
+                "activity_photos": 0,
+                "material_photos": 0,
+                "invoices": 0,
+                "files_detail": [],
+                "task": None,
+            }
             photo_batches[key] = b
         if skipped:
             b["skipped"] += 1
         elif ok:
             b["saved"] += 1
+            if cat == "invoice":
+                b["invoices"] += 1
+                if renamed:
+                    b["files_detail"].append(f"[发票] {renamed}")
+            elif cat == "material":
+                b["material_photos"] += 1
+                if renamed:
+                    b["files_detail"].append(f"[物资照] {renamed}")
+            else:
+                b["activity_photos"] += 1
+                if renamed:
+                    b["files_detail"].append(f"[活动照] {renamed}")
         else:
             b["failed"] += 1
         prev = b.get("task")
@@ -249,6 +279,47 @@ def build_handler(
 
             command = commands.parse(msg.text or "")
             if command is None:
+                if decision_router is not None:
+                    has_active = bool(project and activity and not stale)
+                    intent, _conf, _reason = await decision_router.route_intent(
+                        msg.text or "",
+                        has_active_session=has_active,
+                        project=project,
+                        activity=activity,
+                    )
+                    if intent == "check_missing":
+                        return await _handle_check_missing(
+                            uploader=uploader, project=project, activity=activity, dry_run=dry_run
+                        )
+                    if intent == "submit_review":
+                        return await _handle_submit_review(
+                            uploader=uploader, project=project, activity=activity, dry_run=dry_run
+                        )
+                    if intent == "gen_brief":
+                        return await _handle_gen_brief(
+                            uploader=uploader, project=project, activity=activity, dry_run=dry_run
+                        )
+                    if intent == "switch_activity":
+                        return await _menu_reply(session, msg, catalog)
+                    if intent == "query_kb" and asker is not None:
+                        return await _answer_reply(msg.text or "", project=project, asker=asker)
+                    if intent == "field_note" and has_active and auto_field_note:
+                        sessions.touch(msg.adapter, msg.chat_id)
+                        return await _handle_field_note(
+                            uploader=uploader,
+                            project=project,
+                            activity=activity,
+                            text=msg.text or "",
+                            source="feishu_text",
+                            dry_run=dry_run,
+                        )
+                    # 未命中任何明确意图或低置信：推极简 3 行使用说明卡
+                    return Reply(
+                        "我是社工现场助理：直接发照片/语音自动归档，问进度查缺件，或点按钮生成简报与提交审阅。",
+                        card=cards.quick_help_card(),
+                        data={"kind": "quick_help"},
+                    )
+
                 if asker is not None and looks_like_question(msg.text or ""):
                     return await _answer_reply(
                         msg.text or "", project=project, asker=asker
@@ -302,6 +373,20 @@ def build_handler(
                 )
             if command.kind == "gen_brief":
                 return await _handle_gen_brief(
+                    uploader=uploader,
+                    project=project,
+                    activity=activity,
+                    dry_run=dry_run,
+                )
+            if command.kind == "check_missing":
+                return await _handle_check_missing(
+                    uploader=uploader,
+                    project=project,
+                    activity=activity,
+                    dry_run=dry_run,
+                )
+            if command.kind == "submit_review":
+                return await _handle_submit_review(
                     uploader=uploader,
                     project=project,
                     activity=activity,
@@ -402,6 +487,60 @@ async def _handle_gen_brief(
     )
 
 
+async def _handle_check_missing(
+    *,
+    uploader: Any,
+    project: str | None,
+    activity: str | None,
+    dry_run: bool = False,
+) -> Reply:
+    if not project or not activity:
+        return Reply(
+            "还没选好项目和活动，无法核对缺件。请先发「选择」选定活动。",
+            card=cards.problem_card(
+                title="还不能查缺件",
+                message="核对活动缺件需要先选定项目和活动。",
+                hint="发送 `选择` 点选项目和活动后再试。",
+            ),
+        )
+    if dry_run:
+        return Reply(f"[演练] 将核对 {project}/{activity} 的 15 项归档材料缺件")
+    chk = await _resolve(uploader.check_activity(project, activity))
+    return Reply(
+        f"已完成 {project}/{activity} 材料缺件核对",
+        card=cards.missing_card(project=project, activity=activity, check_result=chk or {}),
+        data={"ok": True, "kind": "missing", "project": project, "activity": activity, "check": chk},
+    )
+
+
+async def _handle_submit_review(
+    *,
+    uploader: Any,
+    project: str | None,
+    activity: str | None,
+    dry_run: bool = False,
+) -> Reply:
+    if not project or not activity:
+        return Reply(
+            "还没选好项目和活动，无法提交督导审阅。请先发「选择」选定活动。",
+            card=cards.problem_card(
+                title="还不能提交审阅",
+                message="提交督导审阅需要先选定项目和活动。",
+                hint="发送 `选择` 点选项目和活动后再试。",
+            ),
+        )
+    if dry_run:
+        return Reply(f"[演练] 将为 {project}/{activity} 提交督导审阅（含 AI 预审）")
+    res = await _resolve(uploader.submit_workflow(project, activity, ai_precheck=True))
+    wf = res.get("workflow") if isinstance(res, dict) and isinstance(res.get("workflow"), dict) else (res or {})
+    pre = res.get("precheck") if isinstance(res, dict) else None
+    return Reply(
+        f"已提交 {project}/{activity} 督导审阅",
+        card=cards.workflow_card(project=project, activity=activity, workflow=wf, precheck=pre),
+        data={"ok": True, "kind": "workflow", "project": project, "activity": activity, "result": res},
+    )
+
+
 async def _handle_media(
     msg: InboundMessage,
     *,
@@ -473,6 +612,7 @@ async def _handle_media(
                 project=project,
                 activity=activity,
                 shot_date=_today(),
+                filename=media.name or "",
             )
         else:
             if not project:

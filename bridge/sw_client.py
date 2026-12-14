@@ -191,8 +191,19 @@ class SocialWorkClient:
     async def aclose(self) -> None:
         await self._client.aclose()
 
-    async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        feishu_open_id: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
+        if feishu_open_id:
+            extra_headers = dict(kwargs.pop("headers", None) or {})
+            extra_headers["X-Feishu-Open-Id"] = feishu_open_id
+            kwargs["headers"] = extra_headers
         try:
             response = await self._client.request(method, url, **kwargs)
         except httpx.HTTPError as exc:
@@ -448,3 +459,59 @@ class SocialWorkClient:
         """查询异步任务状态（status / stage / percent / result / error）。"""
         tid = quote(str(task_id), safe="")
         return await self._request("GET", f"/api/sw/tasks/{tid}")
+
+    async def check_activity(
+        self,
+        project: str,
+        activity: str,
+        *,
+        ai_decide: bool = False,
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """核对活动 15 项归档材料完备度（可选开启决策模型校验）。"""
+        seg_p, seg_a = quote(project, safe=""), quote(activity, safe="")
+        params = {"ai_decide": "true"} if ai_decide else None
+        return await self._request(
+            "GET",
+            f"/api/projects/{seg_p}/activities/{seg_a}/check",
+            params=params,
+            feishu_open_id=feishu_open_id,
+        )
+
+    async def submit_workflow(
+        self,
+        project: str,
+        activity: str,
+        *,
+        ai_precheck: bool = True,
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """提交活动给督导审阅（默认开启 AI 质检预审）。"""
+        seg_p, seg_a = quote(project, safe=""), quote(activity, safe="")
+        return await self._request(
+            "POST",
+            f"/api/projects/{seg_p}/activities/{seg_a}/workflow",
+            json={"action": "submit", "ai_precheck": bool(ai_precheck)},
+            feishu_open_id=feishu_open_id,
+        )
+
+    async def upload_activity_bytes(
+        self,
+        project: str,
+        activity: str,
+        filename: str,
+        data: bytes,
+        sub: str = "",
+        *,
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """直接将内存字节上传到活动指定子目录（如 10-物资照片资料 / 12-发票 / 03-签到表）。"""
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        seg_p, seg_a = quote(project, safe=""), quote(activity, safe="")
+        return await self._request(
+            "POST",
+            f"/api/projects/{seg_p}/activities/{seg_a}/upload",
+            data={"sub": sub or ""},
+            files={"file": (filename, data, content_type)},
+            feishu_open_id=feishu_open_id,
+        )

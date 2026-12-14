@@ -19,7 +19,16 @@ from typing import Literal
 from .sessions import Session
 
 CommandKind = Literal[
-    "set_project", "set_activity", "status", "help", "menu", "usage", "note", "gen_brief"
+    "set_project",
+    "set_activity",
+    "status",
+    "help",
+    "menu",
+    "usage",
+    "note",
+    "gen_brief",
+    "check_missing",
+    "submit_review",
 ]
 
 _ALIASES: dict[str, CommandKind] = {
@@ -49,6 +58,15 @@ _ALIASES: dict[str, CommandKind] = {
     "生成简报": "gen_brief",
     "出简报": "gen_brief",
     "brief": "gen_brief",
+    "缺什么": "check_missing",
+    "缺件": "check_missing",
+    "核对": "check_missing",
+    "查缺件": "check_missing",
+    "check": "check_missing",
+    "提交审阅": "submit_review",
+    "提交督导审阅": "submit_review",
+    "送审": "submit_review",
+    "submit": "submit_review",
 }
 
 # 关键字后面必须跟冒号或空白，避免把「项目管理」当成指令

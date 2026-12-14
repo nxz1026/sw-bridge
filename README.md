@@ -6,7 +6,7 @@
 
 | 适配器 | 传输 | 状态 |
 |---|---|---|
-| 飞书 | 轮询 / 事件长连接 | 轮询已上线（专用应用 + `profile lark-bridge`）；长连接待旧连接释放 |
+| 飞书 | 事件长连接 / 轮询 | **事件长连接已上线**（`cli_aabfdf78d678dbc6` + `profile sw-bridge`，`transport = "long"`） |
 | 钉钉 | Stream 长连接 | 代码完成，等企业内部应用权限 |
 | 企业微信 | — | 占位，官方限制见方案文档 |
 
@@ -18,14 +18,16 @@ bridge/
   config.py          配置加载（toml + 环境变量覆盖），脱敏输出
   core/              与 IM 无关的业务
     models.py          Media / InboundMessage / Reply
-    sessions.py        会话上下文 + 读取断点
-    commands.py        项目 / 活动 / 状态 / 使用 / 帮助 / 选择
+    sessions.py        会话上下文（含 4 小时防传串超时）+ 读取断点
+    inbox.py           先收后问暂存收件箱（未选活动/超时不拒收）
+    decision.py        决策路由 + 图片三分流（活动照/物资照/发票）+ 文档分流
+    commands.py        项目 / 活动 / 状态 / 速记 / 生成简报 / 缺件 / 提交审阅 / 选择
     library.py         统计快照（项目/活动/材料齐备计数）
-    rag.py             库内问答：检索证据 + LLM 合成
-    actions.py         卡片点选（Catalog + 回调处理）
-    cards.py           飞书卡片 2.0 构造器
-    pipeline.py        图片流（OCR→改名→入库）、文件流
-    runner.py          建 handler、每适配器一个 task、退避重启
+    rag.py             库内问答：检索证据 + 手机一屏精简 LLM 合成
+    actions.py         卡片回调（选项目/活动、刷新、生成简报、查缺件、提交审阅）
+    cards.py           飞书卡片 JSON 2.0 构造器（text_tag_list / collapsible_panel / open_url）
+    pipeline.py        图片流（OCR→改名→三分流）、文件流（智能归目录）、公众号链接入库
+    runner.py          建 handler（3 秒多图防抖、免前缀现场模式、极简 3 行兜底卡）、退避重启
   adapters/          IM 差异全在这里
     base.py            Adapter 契约
     feishu.py          飞书（poll / long 两种传输）
@@ -39,8 +41,8 @@ config/
   bridge.toml        真实配置（gitignore）
   bridge.env         只放 token（gitignore）
 deploy/systemd/      systemd 单元
-docs/                 方案、重构设计、机器人接口
-tests/                141 条，全部离线
+docs/                 方案、v2 重塑方案与实施记录、机器人接口
+tests/                193 条，全部离线
 ```
 
 **为什么这样切**：新增一种 IM 时只写 `adapters/xxx.py`（实现 `start/stop/send_text/send_markdown/download`），OCR、改名、入库、会话上下文、重启退避全部复用。反过来，改业务只动 `core/`，不用碰任何 IM SDK。
@@ -81,13 +83,16 @@ journalctl --user -u sw-bridge.service -f
 | 会话 | 单聊 `oc_32fe48f97a8b9071149cb20b149f48dc`；群 `oc_01c5a08b409573c29c7f0f482e359bfa`（shegongWokrplace，群通知默认发这里） |
 | 服务 | `sw-bridge.service`（user 级，`enabled` + `active`） |
 
-## 端侧做什么
+## 端侧做什么（v2.1 社工现场助理）
 
 ```
-收到图片 → 下载 → RapidOCR 识别 → 改名「日期_识别文字.jpg」 → 按会话上下文选定的项目/活动上传
+发照片/语音/文档 → 未选活动或超时 4h 自动暂存 → 点选活动一键全部归档
+连发多图 → RapidOCR 改名 + 活动照/物资照/发票三分流 → 3 秒防抖合并成 1 张极简卡片
+有效活动内发文字/语音 → 自动记入现场速记 → 一键生成带图简报 → 查缺件 → 提交督导审阅（带 AI 预审）
+未命中意图 / 闲聊 → 推送极简 3 行使用说明卡（带快捷按钮）
 ```
 
-服务端**不做 OCR、不猜归属**：项目的活动目录必须在上传时给定，所以先在单聊里发 `项目 X`、`活动 Y`。改好的文件名会记进 `_photos.json` 的 `original`。
+详细设计与实施日志见 [docs/v2-重塑方案与实施记录.md](docs/v2-重塑方案与实施记录.md)。
 
 ## 关键前提
 
