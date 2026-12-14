@@ -55,10 +55,28 @@ def test_route_intent_rules_and_unknown_fallback() -> None:
     assert route_intent_rule("你好", has_active_session=True)[0] == "unknown"
     assert route_intent_rule("哈哈", has_active_session=True)[0] == "unknown"
     assert route_intent_rule("还缺什么", has_active_session=True)[0] == "check_missing"
-    assert route_intent_rule("惠民项目哪个活动缺得最多", has_active_session=True)[0] == "query_kb"
+    intent_kb, conf_kb, _ = route_intent_rule("惠民项目哪个活动缺得最多？", has_active_session=True)
+    assert intent_kb == "query_kb" and conf_kb >= 0.85
     assert route_intent_rule("提交督导审阅", has_active_session=True)[0] == "submit_review"
     assert route_intent_rule("今天来了 38 位老人，现场反响很好", has_active_session=True)[0] == "field_note"
     assert route_intent_rule("随便敲几个字", has_active_session=False)[0] == "unknown"
+
+    # 回归：即使接入 LLM 且 LLM 试图误判为 check_missing，跨活动统计问句也必须直走 query_kb
+    class _MisleadingLlm:
+        async def chat(self, _msgs):
+            return '{"intent":"check_missing","confidence":0.95,"reason":"misclassified"}'
+
+    async def _check_cross() -> None:
+        r = DecisionRouter(llm_client=_MisleadingLlm())
+        intent, _c, _r = await r.route_intent(
+            "惠民项目哪个活动缺得最多？",
+            has_active_session=True,
+            project="惠民社区保障资金项目",
+            activity="11-共治行动-第一期",
+        )
+        assert intent == "query_kb"
+
+    asyncio.run(_check_cross())
 
 
 def test_new_cards_json20_features() -> None:

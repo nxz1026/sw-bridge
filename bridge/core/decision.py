@@ -35,6 +35,9 @@ _MATERIAL_WORDS = (
     "物资", "实物照", "劳保", "手套", "矿泉水", "签字笔", "物料",
     "KT板", "奖品", "慰问品", "采购清单", "物资领取",
 )
+_CROSS_ACTIVITY_RE = re.compile(
+    r"(?:项目|哪个活动|哪几[个场]|所有活动|全部活动|缺得最多|缺最多|最缺|几场|多少场|汇总|统计)"
+)
 _CHECK_MISSING_RE = re.compile(
     r"(?:还?缺什么|缺哪[些几]|差什么|差哪[些几]|缺件|核对|齐了没|齐备|清单)"
 )
@@ -86,12 +89,14 @@ def route_intent_rule(
         return "unknown", 0.9, "寒暄或空消息"
     if _SUBMIT_REVIEW_RE.search(clean):
         return "submit_review", 0.92, "命中提交督导审阅关键词"
+    if _CROSS_ACTIVITY_RE.search(clean):
+        return "query_kb", 0.92, "跨活动/项目统计问答"
     if _CHECK_MISSING_RE.search(clean):
         if has_active_session and len(clean) <= 18 and not any(w in clean for w in ("项目", "哪个", "所有", "全部")):
             return "check_missing", 0.9, "查询当前活动缺件"
-        return "query_kb", 0.85, "跨活动/项目进度统计问答"
+        return "query_kb", 0.88, "跨活动/项目进度统计问答"
     if _QUESTION_RE.search(clean):
-        return "query_kb", 0.82, "问句走库内问答"
+        return "query_kb", 0.86, "问句走库内问答"
     if has_active_session and len(clean) >= 6 and _FIELD_FACT_RE.search(clean):
         return "field_note", 0.85, "有效活动会话内的现场事实描述"
     return "unknown", 0.4, "未命中明确意图"
@@ -126,7 +131,8 @@ class DecisionRouter:
             "你是社工工作台飞书助理的意图分类器。只输出严格 JSON："
             '{"intent":"field_note|check_missing|query_kb|gen_brief|submit_review|switch_activity|unknown",'
             '"confidence":0.0,"reason":"简短原因"}。'
-            "规则：只有明确在记录活动现场情况（人数/居民反馈/过程细节）且当前在活动会话内才选 field_note；"
+            "规则：check_missing 仅用于查询当前单个活动还缺什么材料；凡涉及比较多个活动、查整个项目进度/统计/哪个活动缺得最多，一律选 query_kb；"
+            "只有明确在记录活动现场情况（人数/居民反馈/过程细节）且当前在活动会话内才选 field_note；"
             "拿不准、闲聊或乱码一律选 unknown。"
         )
         user_msg = (
