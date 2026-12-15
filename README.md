@@ -21,6 +21,8 @@ bridge/
     sessions.py        会话上下文（含 4 小时防传串超时）+ 读取断点
     inbox.py           先收后问暂存收件箱（未选活动/超时不拒收）
     decision.py        决策路由 + 图片三分流（活动照/物资照/发票）+ 文档分流
+    voice_intent.py    语音多意图 LLM 分析器（目录校验 / 意图白名单 / 高风险二次确认）
+    voice_flow.py      语音编排流水线（STT → 分析 → 定位活动 / 速记 / 预约简报）
     commands.py        项目 / 活动 / 状态 / 速记 / 生成简报 / 缺件 / 提交审阅 / 选择
     library.py         统计快照（项目/活动/材料齐备计数）
     rag.py             库内问答：检索证据 + 手机一屏精简 LLM 合成
@@ -30,9 +32,10 @@ bridge/
     runner.py          建 handler（3 秒多图防抖、免前缀现场模式、极简 3 行兜底卡）、退避重启
   adapters/          IM 差异全在这里
     base.py            Adapter 契约
-    feishu.py          飞书（poll / long 两种传输）
+    feishu/            飞书（poll / long 两种传输）
     dingtalk.py        钉钉 Stream
     wecom.py           企业微信占位
+  asr.py             本地 faster-whisper 语音识别（av 内存解码 16kHz + int8 CPU）
   ocr.py             RapidOCR 封装
   naming.py          从 OCR 文本生成文件名
   sw_client.py       社工 API 客户端
@@ -42,7 +45,7 @@ config/
   bridge.env         只放 token（gitignore）
 deploy/systemd/      systemd 单元
 docs/                 方案、v2 重塑方案与实施记录、机器人接口
-tests/                193 条，全部离线
+tests/                204 条，全部离线
 ```
 
 **为什么这样切**：新增一种 IM 时只写 `adapters/xxx.py`（实现 `start/stop/send_text/send_markdown/download`），OCR、改名、入库、会话上下文、重启退避全部复用。反过来，改业务只动 `core/`，不用碰任何 IM SDK。
@@ -86,9 +89,11 @@ journalctl --user -u sw-bridge.service -f
 ## 端侧做什么（v2.1 社工现场助理）
 
 ```
-发照片/语音/文档 → 未选活动或超时 4h 自动暂存 → 点选活动一键全部归档
+发语音 → 本地 faster-whisper 转写（SW_ASR_MODEL=small）→ LLM 多意图分析与代码约束
+       → 自动匹配项目/活动 + 提炼速记 + 查缺件/问答/立即或发图后自动生成简报（提交审阅需二次确认；纯闲聊不入账）
+发照片/文档 → 未选活动或超时 4h 自动暂存 → 点选活动一键全部归档
 连发多图 → RapidOCR 改名 + 活动照/物资照/发票三分流 → 3 秒防抖合并成 1 张极简卡片
-有效活动内发文字/语音 → 自动记入现场速记 → 一键生成带图简报 → 查缺件 → 提交督导审阅（带 AI 预审）
+有效活动内发文字 → 自动记入现场速记 → 一键生成带图简报 → 查缺件 → 提交督导审阅（带 AI 预审）
 未命中意图 / 闲聊 → 推送极简 3 行使用说明卡（带快捷按钮）
 ```
 

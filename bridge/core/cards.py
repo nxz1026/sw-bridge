@@ -744,3 +744,47 @@ def bind_prompt_card(
         tags=[("待绑定", ORANGE)],
         footer=["登录社工工作台后会自动完成飞书账号绑定"],
     )
+
+
+def voice_plan_card(
+    *,
+    title: str = "语音理解与执行结果",
+    project: str | None = None,
+    activity: str | None = None,
+    transcript: str = "",
+    lines: Iterable[str] = (),
+    confirm_submit_review: bool = False,
+    show_menu_button: bool = False,
+    template: str = GREEN,
+) -> Card:
+    """语音多意图分析与执行摘要卡（含高风险动作二次确认按钮）。"""
+    body: list[Card] = []
+    if project or activity:
+        body.append(_md(f"**当前归属**：{project or '未选项目'} / {activity or '未选活动'}"))
+    bullet_lines = [line for line in lines if line]
+    if bullet_lines:
+        body.append(_md("\n".join(bullet_lines)))
+    if transcript:
+        snippet = transcript.strip()
+        if len(snippet) > 800:
+            snippet = snippet[:800] + "…"
+        body.append(
+            _collapsible(
+                "查看语音转写原文",
+                [_md(snippet)],
+                expanded=False,
+            )
+        )
+    buttons: list[tuple[str, dict[str, Any], bool]] = []
+    if confirm_submit_review:
+        buttons.append(("📤 确认提交督导审阅", {"act": "submit_review", "name": ""}, True))
+    if show_menu_button:
+        buttons.append(("选择 / 切换活动", {"act": "menu", "name": ""}, False))
+    if buttons:
+        body += _button_rows(buttons, per_row=2)
+    return card(
+        title=title,
+        body=body,
+        template=template,
+        tags=[("待确认", ORANGE)] if confirm_submit_review else [("语音处理", template)],
+    )

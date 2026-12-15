@@ -177,7 +177,22 @@ def _make_handler(
             raise RuntimeError(f"没有适配器 {adapter_name}")
         return await adapter.download(media)
 
+    local_asr = None
+    if os.environ.get("SW_ASR_ENABLED", "1").strip().lower() not in {"0", "false", "no"}:
+        try:
+            import faster_whisper  # noqa: F401
+            from bridge.asr import LocalWhisperAsr
+
+            local_asr = LocalWhisperAsr()
+        except ImportError:
+            logger.info("未安装 faster-whisper，语音识别将使用适配器接口")
+
     async def transcribe(adapter_name: str, audio_bytes: bytes) -> str:
+        if local_asr is not None:
+            try:
+                return await local_asr.transcribe(audio_bytes)
+            except Exception:
+                logger.warning("本地语音识别失败，尝试回退适配器接口", exc_info=True)
         adapter = by_name.get(adapter_name)
         if adapter is None or not hasattr(adapter, "transcribe"):
             raise RuntimeError(f"适配器 {adapter_name} 不支持语音识别")
@@ -270,6 +285,11 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
                             activity_photos += 1
                             if renamed:
                                 files_detail.append(f"[活动照] {renamed}")
+                elif it.kind == "text":
+                    txt = it.data.decode("utf-8", errors="replace").strip()
+                    if txt:
+                        await up.add_field_note(project, activity, txt, source="feishu_voice")
+                        notes += 1
                 elif it.kind == "audio" and adapter is not None and hasattr(adapter, "transcribe"):
                     txt = await adapter.transcribe(it.data)
                     if txt:

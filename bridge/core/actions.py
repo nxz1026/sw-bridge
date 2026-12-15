@@ -300,7 +300,10 @@ def build_action_handler(
                 saved_names: list[str] = []
                 failed_msgs: list[str] = []
                 for idx, it in enumerate(stashed_items, 1):
-                    fname = it.name or f"document_{idx}.bin"
+                    if it.kind == "text":
+                        fname = it.name or f"语音速记_{idx}.md"
+                    else:
+                        fname = it.name or f"document_{idx}.bin"
                     try:
                         await uploader.upload_public_kb_bytes(fname, it.data)
                         saved_names.append(fname)

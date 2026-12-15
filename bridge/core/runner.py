@@ -20,6 +20,8 @@ from .inbox import PendingInbox, StashedItem
 from .models import InboundMessage, Media, Reply
 from .pipeline import FileFlow, ImageFlow, LinkFlow, extract_wx_urls
 from .sessions import SessionStore
+from .voice_flow import handle_voice_messages
+from .voice_intent import VoiceIntentAnalyzer
 
 logger = logging.getLogger(__name__)
 
@@ -124,11 +126,43 @@ def build_handler(
     notify: Any = None,
     auto_field_note: bool = False,
     decision_router: Any = None,
+    voice_analyzer: Any = None,
     pass_user_identity: bool = False,
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
     photo_batches: dict[tuple[str, str], dict[str, Any]] = {}
+    pending_brief_after_photos: dict[tuple[str, str], tuple[str, str]] = {}
+    if voice_analyzer is None:
+        voice_analyzer = VoiceIntentAnalyzer(
+            llm_client=getattr(decision_router, "llm", None)
+        )
+
+    async def _trigger_brief_and_push(
+        adapter_name: str,
+        chat_id: str,
+        project: str,
+        activity: str,
+        *,
+        task_id: str = "",
+    ) -> None:
+        if notify is None or uploader is None or dry_run:
+            return
+        try:
+            tid = task_id
+            if not tid:
+                submitted = await _resolve(
+                    uploader.run_brief_async(project, activity, with_images=True)
+                )
+                tid = str((submitted or {}).get("task_id") or "")
+            if not tid:
+                return
+            reply = await _poll_brief_task(
+                uploader, tid, project=project, activity=activity
+            )
+            await notify(adapter_name, chat_id, reply)
+        except Exception:  # noqa: BLE001 - 后台推送失败不能炸进程
+            logger.exception("后台生成并推送简报失败：%s/%s", project, activity)
 
     async def _flush_photo_batch(key: tuple[str, str]) -> None:
         await asyncio.sleep(photo_debounce_seconds)
@@ -152,6 +186,29 @@ def build_handler(
             f"新收录 {batch['saved']} 张，跳过重复 {batch['skipped']} 张"
         )
         await notify(adapter_name, chat_id, Reply(txt, card=card))
+        pending_target = pending_brief_after_photos.get(key)
+        if (
+            pending_target == (batch["project"], batch["activity"])
+            and batch["saved"] > 0
+        ):
+            pending_brief_after_photos.pop(key, None)
+            await notify(
+                adapter_name,
+                chat_id,
+                Reply(
+                    f"照片已收齐，正在按你的语音预约为「{batch['activity']}」自动生成带图简报…",
+                    card=cards.brief_card(
+                        project=batch["project"],
+                        activity=batch["activity"],
+                        pending_task_id="pending",
+                    ),
+                ),
+            )
+            asyncio.create_task(
+                _trigger_brief_and_push(
+                    adapter_name, chat_id, batch["project"], batch["activity"]
+                )
+            )
 
     def _record_debounced_photo(
         msg: InboundMessage, project: str, activity: str, reply: Reply
@@ -239,6 +296,31 @@ def build_handler(
                 activity = session.activity or default_activity
 
             if msg.media:
+                # 纯语音消息优先走 STT + LLM 多意图分析，不再先按二进制暂存
+                if (
+                    all(m.kind == "audio" for m in msg.media)
+                    and transcribe is not None
+                ):
+                    return await handle_voice_messages(
+                        msg,
+                        project=project,
+                        activity=activity,
+                        stale=stale,
+                        sessions=sessions,
+                        catalog=catalog,
+                        uploader=uploader,
+                        asker=asker,
+                        inbox=inbox,
+                        voice_analyzer=voice_analyzer,
+                        getter=_media_downloader(msg, download),
+                        transcribe=transcribe,
+                        notify=notify,
+                        trigger_brief=_trigger_brief_and_push,
+                        sync_brief=_handle_gen_brief,
+                        answer_reply=_answer_reply,
+                        pending_brief_after_photos=pending_brief_after_photos,
+                        dry_run=dry_run,
+                    )
                 # 先收后问：未选定活动或会话超过 4 小时未互动时，先暂存素材并弹选活动卡片，绝不拒收丢图
                 if inbox is not None and (not project or not activity or stale):
                     getter = _media_downloader(msg, download)
@@ -468,6 +550,40 @@ async def _handle_field_note(
     )
 
 
+async def _poll_brief_task(
+    uploader: Any,
+    task_id: str,
+    *,
+    project: str,
+    activity: str,
+    poll_interval: float = 2.0,
+    timeout_seconds: float = 180.0,
+) -> Reply:
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    while asyncio.get_running_loop().time() < deadline:
+        st = await _resolve(uploader.get_task(task_id))
+        status = str((st or {}).get("status") or "")
+        if status == "done":
+            res = st.get("result") if isinstance(st, dict) else {}
+            return Reply(
+                f"简报草稿已生成：{(res or {}).get('path') or activity}",
+                card=cards.brief_card(project=project, activity=activity, result=res),
+                data={"ok": True, "kind": "brief", "task_id": task_id, "result": res},
+            )
+        if status == "failed":
+            err = str((st or {}).get("error") or "未知错误")
+            return Reply(
+                f"简报生成失败：{err}",
+                card=cards.brief_card(project=project, activity=activity, error=err),
+                data={"ok": False, "kind": "brief", "task_id": task_id, "error": err},
+            )
+        await asyncio.sleep(poll_interval)
+    return Reply(
+        f"简报仍在后台生成中（task_id={task_id}），请稍后前往工作台查看。",
+        card=cards.brief_card(project=project, activity=activity, pending_task_id=task_id),
+    )
+
+
 async def _handle_gen_brief(
     *,
     uploader: Any,
@@ -495,28 +611,13 @@ async def _handle_gen_brief(
             "简报生成已提交但未返回 task_id",
             card=cards.brief_card(project=project, activity=activity, result=submitted),
         )
-    deadline = asyncio.get_running_loop().time() + timeout_seconds
-    while asyncio.get_running_loop().time() < deadline:
-        st = await _resolve(uploader.get_task(task_id))
-        status = str((st or {}).get("status") or "")
-        if status == "done":
-            res = st.get("result") if isinstance(st, dict) else {}
-            return Reply(
-                f"简报草稿已生成：{(res or {}).get('path') or activity}",
-                card=cards.brief_card(project=project, activity=activity, result=res),
-                data={"ok": True, "kind": "brief", "task_id": task_id, "result": res},
-            )
-        if status == "failed":
-            err = str((st or {}).get("error") or "未知错误")
-            return Reply(
-                f"简报生成失败：{err}",
-                card=cards.brief_card(project=project, activity=activity, error=err),
-                data={"ok": False, "kind": "brief", "task_id": task_id, "error": err},
-            )
-        await asyncio.sleep(poll_interval)
-    return Reply(
-        f"简报仍在后台生成中（task_id={task_id}），请稍后前往工作台查看。",
-        card=cards.brief_card(project=project, activity=activity, pending_task_id=task_id),
+    return await _poll_brief_task(
+        uploader,
+        task_id,
+        project=project,
+        activity=activity,
+        poll_interval=poll_interval,
+        timeout_seconds=timeout_seconds,
     )
 
 
