@@ -21,6 +21,28 @@ DEFAULT_INITIAL_PROMPT = (
 )
 
 
+DEFAULT_GATEWAY_URL = "http://127.0.0.1:4001/v1/audio/transcriptions"
+DEFAULT_GATEWAY_MODEL = "whisper-small"
+
+
+def _resolve_api_key(explicit: str | None = None) -> str:
+    if explicit:
+        return explicit
+    for env_name in ("SW_ASR_API_KEY", "LITELLM_API_KEY", "LITELLM_MASTER_KEY"):
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            return val
+    env_file = os.environ.get("LITELLM_ENV_FILE", "/home/ubuntu/.env")
+    try:
+        with open(env_file, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("LITELLM_MASTER_KEY="):
+                    return line.split("=", 1)[1].strip().strip("'\"")
+    except OSError:
+        pass
+    return ""
+
+
 class LocalWhisperAsr:
     """懒加载、线程安全的本地 faster-whisper 转写器。"""
 
@@ -31,11 +53,25 @@ class LocalWhisperAsr:
         cpu_threads: int = 4,
         compute_type: str = "int8",
         language: str = "zh",
+        gateway_url: str | None = None,
+        gateway_model: str | None = None,
+        api_key: str | None = None,
     ) -> None:
         self.model_size = model_size or os.environ.get("SW_ASR_MODEL", "small")
         self.cpu_threads = int(cpu_threads)
         self.compute_type = compute_type
         self.language = language
+        self.gateway_url = (
+            gateway_url
+            if gateway_url is not None
+            else os.environ.get("SW_ASR_URL", DEFAULT_GATEWAY_URL)
+        ).strip()
+        self.gateway_model = (
+            gateway_model
+            if gateway_model is not None
+            else os.environ.get("SW_ASR_GATEWAY_MODEL", DEFAULT_GATEWAY_MODEL)
+        ).strip()
+        self.api_key = _resolve_api_key(api_key)
         self._model: Any = None
         self._lock = threading.Lock()
 
@@ -100,4 +136,30 @@ class LocalWhisperAsr:
         return " ".join(parts).strip()
 
     async def transcribe(self, audio_bytes: bytes) -> str:
+        if not audio_bytes:
+            return ""
+        if self.gateway_url:
+            try:
+                import httpx
+
+                headers = (
+                    {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+                )
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    resp = await client.post(
+                        self.gateway_url,
+                        headers=headers,
+                        files={"file": ("voice.opus", audio_bytes, "application/octet-stream")},
+                        data={
+                            "model": self.gateway_model,
+                            "language": self.language,
+                            "prompt": DEFAULT_INITIAL_PROMPT,
+                            "response_format": "json",
+                        },
+                    )
+                if resp.status_code == 200:
+                    return str((resp.json() or {}).get("text") or "").strip()
+                log.warning("voice-gateway 返回 %s，回退进程内识别", resp.status_code)
+            except Exception:
+                log.debug("voice-gateway 不可达，回退进程内识别", exc_info=True)
         return await asyncio.to_thread(self.transcribe_sync, audio_bytes)
