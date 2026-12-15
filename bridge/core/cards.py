@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from typing import Any, Iterable
+from urllib.parse import quote
 
 Card = dict[str, Any]
 
@@ -73,6 +74,11 @@ def _collapsible(
         },
         "elements": elements,
     }
+
+
+def feishu_in_app_url(url: str) -> str:
+    """包一层飞书 AppLink，使卡片链接在飞书内置浏览器打开而非跳出到系统浏览器。"""
+    return f"https://applink.feishu.cn/client/web_url/open?mode=appCenter&url={quote(url, safe='')}"
 
 
 def _url_button(text: str, url: str, *, kind: str = "primary") -> Card:
@@ -320,6 +326,7 @@ def selection_card(
     project: str | None = None,
     activity: str | None = None,
     hint: str | None = None,
+    show_public_kb: bool = False,
 ) -> Card:
     """选项目 + 选活动：项目点按钮，活动点下拉。
 
@@ -378,6 +385,11 @@ def selection_card(
                 ("📤 提交审阅", {"act": "submit_review", "name": ""}, False),
             ],
             per_row=3,
+        )
+    if show_public_kb:
+        elements += _button_rows(
+            [("📥 存入公共知识库", {"act": "ingest_public_kb", "name": ""}, False)],
+            per_row=1,
         )
     elements.append(
         _collapsible(
@@ -710,9 +722,17 @@ def quick_help_card(
     )
 
 
-def bind_prompt_card(*, public_url: str = "https://shegong.me") -> Card:
+def bind_prompt_card(
+    *,
+    public_url: str = "https://shegong.me",
+    bind_token: str = "",
+) -> Card:
     """未绑定飞书账号时的引导卡。"""
-    url = f"{public_url.rstrip('/')}/app/#/settings/credentials"
+    base = f"{public_url.rstrip('/')}/app/"
+    if bind_token:
+        url = f"{base}?feishu_bind={quote(bind_token, safe='')}#/settings/credentials"
+    else:
+        url = f"{base}#/settings/credentials"
     body: list[Card] = [
         _md("你的飞书账号尚未绑定社工工作台，绑定后才能按个人项目权限安全操作。"),
         _url_button("前往工作台绑定飞书账号", url, kind="primary"),
@@ -722,4 +742,5 @@ def bind_prompt_card(*, public_url: str = "https://shegong.me") -> Card:
         body=body,
         template=ORANGE,
         tags=[("待绑定", ORANGE)],
+        footer=["登录社工工作台后会自动完成飞书账号绑定"],
     )

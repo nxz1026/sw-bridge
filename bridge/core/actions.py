@@ -13,6 +13,8 @@ import logging
 import time
 from typing import Any
 
+from bridge.sw_client import FEISHU_OPEN_ID, SwApiError, use_feishu_open_id
+
 from . import cards
 from .models import ActionEvent, Reply
 from .sessions import SessionStore
@@ -34,53 +36,61 @@ class Catalog:
     def __init__(self, client: Any, *, ttl: float = DEFAULT_TTL) -> None:
         self.client = client
         self.ttl = float(ttl)
-        self._projects: list[str] | None = None
-        self._projects_at = 0.0
-        self._activities: dict[str, list[str]] = {}
-        self._activities_at: dict[str, float] = {}
+        self._projects: dict[str, list[str]] = {}
+        self._projects_at: dict[str, float] = {}
+        self._activities: dict[tuple[str, str], list[str]] = {}
+        self._activities_at: dict[tuple[str, str], float] = {}
 
     def _stale(self, built_at: float) -> bool:
         return time.monotonic() - built_at >= self.ttl
 
     async def projects(self, *, refresh: bool = False) -> list[str]:
+        oid = FEISHU_OPEN_ID.get() or ""
+        cached = self._projects.get(oid)
         if (
             not refresh
-            and self._projects is not None
-            and not self._stale(self._projects_at)
+            and cached is not None
+            and not self._stale(self._projects_at.get(oid, 0.0))
         ):
-            return self._projects
+            return cached
         try:
             rows = list(await self.client.projects())
-            self._projects = rows
+            self._projects[oid] = rows
             log.info("刷新项目清单：%d 个", len(rows))
+        except SwApiError as exc:
+            if exc.status_code == 403:
+                raise
+            log.exception("拉项目清单失败")
+            self._projects.setdefault(oid, [])
         except Exception:  # noqa: BLE001 - 取不到清单不该让交互挂掉
             log.exception("拉项目清单失败")
-            if self._projects is None:
-                self._projects = []
-        self._projects_at = time.monotonic()
-        return self._projects
+            self._projects.setdefault(oid, [])
+        self._projects_at[oid] = time.monotonic()
+        return self._projects[oid]
 
     async def activities(
         self, project: str | None, *, refresh: bool = False
     ) -> list[str]:
         if not project:
             return []
-        cached = self._activities.get(project)
+        oid = FEISHU_OPEN_ID.get() or ""
+        key = (oid, project)
+        cached = self._activities.get(key)
         if (
             not refresh
             and cached is not None
-            and not self._stale(self._activities_at.get(project, 0.0))
+            and not self._stale(self._activities_at.get(key, 0.0))
         ):
             return cached
         try:
             rows = list(await self.client.activities(project))
-            self._activities[project] = rows
+            self._activities[key] = rows
             log.info("刷新活动清单：%s → %d 个", project, len(rows))
         except Exception:  # noqa: BLE001 - 失败时保留上一次的好清单
             log.exception("拉活动清单失败：%s", project)
-            self._activities.setdefault(project, [])
-        self._activities_at[project] = time.monotonic()
-        return self._activities[project]
+            self._activities.setdefault(key, [])
+        self._activities_at[key] = time.monotonic()
+        return self._activities[key]
 
 
 def _current(sessions: SessionStore, event: ActionEvent) -> tuple[str | None, str | None]:
@@ -126,6 +136,7 @@ def build_action_handler(
     notify: Any = None,
     inbox: Any = None,
     flush_inbox: Any = None,
+    pass_user_identity: bool = False,
 ):
     """返回 ``ActionHandler``：吃 ``ActionEvent``，吐要回填的卡片。"""
 
@@ -162,7 +173,38 @@ def build_action_handler(
             log.exception("轮询简报异步任务失败 task_id=%s", task_id)
 
     async def handle(event: ActionEvent) -> Reply | None:
-        try:
+        oid = event.operator_id if (pass_user_identity and event.adapter == "feishu") else None
+        with use_feishu_open_id(oid):
+            try:
+                return await _handle_inner(event)
+            except SwApiError as exc:
+                if exc.status_code == 403 and "尚未绑定" in str(exc):
+                    bind_tok = ""
+                    if oid and hasattr(catalog.client, "create_feishu_bind_token"):
+                        try:
+                            bind_tok = await catalog.client.create_feishu_bind_token(oid)
+                        except Exception:  # noqa: BLE001 - 取 token 失败仍退回普通绑定引导
+                            log.warning("签发飞书绑定 token 失败", exc_info=True)
+                    return Reply(
+                        "请先绑定社工工作台账号",
+                        card=cards.bind_prompt_card(bind_token=bind_tok),
+                    )
+                log.exception("处理卡片交互失败")
+                message = f"{type(exc).__name__}: {exc}"
+                return Reply(
+                    f"处理失败：{message}",
+                    card=cards.error_card(message=message),
+                )
+            except Exception as exc:  # noqa: BLE001 - 交互也不能抛
+                log.exception("处理卡片交互失败")
+                message = f"{type(exc).__name__}: {exc}"
+                return Reply(
+                    f"处理失败：{message}",
+                    card=cards.error_card(message=message),
+                )
+
+    async def _handle_inner(event: ActionEvent) -> Reply | None:
+        if True:
             act = (event.act or "").strip()
             projects = await catalog.projects()
 
@@ -238,6 +280,45 @@ def build_action_handler(
                 activities = await catalog.activities(project)
                 return _reply_with(
                     sessions, event, catalog, projects, activities
+                )
+
+            if act == "ingest_public_kb":
+                stashed_items = inbox.pop_all(event.adapter, event.chat_id) if inbox is not None else []
+                if not stashed_items:
+                    return Reply(
+                        "当前没有待入库的暂存文件",
+                        card=cards.problem_card(
+                            title="没有待入库文件",
+                            message="暂存箱里没有文件，直接发送文档或公众号链接即可。",
+                        ),
+                    )
+                if uploader is None or not hasattr(uploader, "upload_public_kb_bytes"):
+                    return Reply(
+                        "公共知识库上传未配置",
+                        card=cards.error_card(message="upload_public_kb_bytes not configured"),
+                    )
+                saved_names: list[str] = []
+                failed_msgs: list[str] = []
+                for idx, it in enumerate(stashed_items, 1):
+                    fname = it.name or f"document_{idx}.bin"
+                    try:
+                        await uploader.upload_public_kb_bytes(fname, it.data)
+                        saved_names.append(fname)
+                    except Exception as exc:  # noqa: BLE001 - 单条失败不影响其它
+                        failed_msgs.append(f"{fname}: {exc}")
+                summary = f"已存入公共知识库（共享参考资料）：{len(saved_names)} 个文件"
+                if failed_msgs:
+                    summary += f"，失败 {len(failed_msgs)} 个"
+                return Reply(
+                    summary,
+                    card=cards.answer_card(
+                        title="公共知识库入库结果",
+                        text="\n".join(
+                            ([f"✅ 已入库：{n}" for n in saved_names]
+                             + [f"❌ 失败：{m}" for m in failed_msgs])
+                        ) or summary,
+                    ),
+                    data={"kind": "public_kb_upload", "saved": saved_names, "failed": failed_msgs},
                 )
 
             if act == "generate_brief":
@@ -321,13 +402,6 @@ def build_action_handler(
             return Reply(
                 f"不认识的卡片操作：{act}",
                 card=cards.error_card(message=f"unknown action: {act}"),
-            )
-        except Exception as exc:  # noqa: BLE001 - 交互也不能抛
-            log.exception("处理卡片交互失败")
-            message = f"{type(exc).__name__}: {exc}"
-            return Reply(
-                f"处理失败：{message}",
-                card=cards.error_card(message=message),
             )
 
     return handle

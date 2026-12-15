@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import mimetypes
 import os
 from pathlib import Path
@@ -22,6 +24,20 @@ from .config import (
 PhotoFile = tuple[str, bytes | bytearray, str]
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+FEISHU_OPEN_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "sw_feishu_open_id", default=None
+)
+
+
+@contextlib.contextmanager
+def use_feishu_open_id(open_id: str | None):
+    """在当前异步上下文中绑定 X-Feishu-Open-Id。"""
+    tok = FEISHU_OPEN_ID.set((open_id or "").strip() or None)
+    try:
+        yield
+    finally:
+        FEISHU_OPEN_ID.reset(tok)
 
 
 class SwApiError(Exception):
@@ -200,9 +216,10 @@ class SocialWorkClient:
         **kwargs: Any,
     ) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
-        if feishu_open_id:
+        oid = feishu_open_id if feishu_open_id is not None else FEISHU_OPEN_ID.get()
+        if oid:
             extra_headers = dict(kwargs.pop("headers", None) or {})
-            extra_headers["X-Feishu-Open-Id"] = feishu_open_id
+            extra_headers["X-Feishu-Open-Id"] = oid
             kwargs["headers"] = extra_headers
         try:
             response = await self._client.request(method, url, **kwargs)
@@ -236,19 +253,38 @@ class SocialWorkClient:
             )
         return data
 
-    async def me(self) -> dict[str, Any]:
+    async def me(self, *, feishu_open_id: str | None = None) -> dict[str, Any]:
         """当前 token 对应的账号信息。"""
-        return await self._request("GET", "/api/sw/me")
+        return await self._request("GET", "/api/sw/me", feishu_open_id=feishu_open_id)
 
-    async def projects(self) -> list[str]:
-        """有写权限的项目名清单（``/api/sw/me`` 的 ``projects``）。"""
-        me = await self.me()
-        return [name for name in (me.get("projects") or {}) if name]
+    async def create_feishu_bind_token(self, open_id: str) -> str:
+        """为未绑定的飞书 open_id 申请一次性工作台绑定 token。"""
+        data = await self._request(
+            "POST",
+            "/api/sw/feishu/bind-token",
+            feishu_open_id="",
+            json={"open_id": open_id},
+        )
+        return str(data.get("token") or "").strip()
 
-    async def activities(self, project: str) -> list[str]:
+    async def projects(self, *, feishu_open_id: str | None = None) -> list[str]:
+        """有读/写权限的现场项目名清单（排除公共知识库「共享参考资料」）。"""
+        me = await self.me(feishu_open_id=feishu_open_id)
+        return [
+            name for name in (me.get("projects") or {})
+            if name and name != "共享参考资料"
+        ]
+
+    async def activities(
+        self, project: str, *, feishu_open_id: str | None = None
+    ) -> list[str]:
         """项目下已有活动目录名；只给用户挑，不做业务判断。"""
         seg = quote(project, safe="")
-        data = await self._request("GET", f"/api/sw/projects/{seg}/activities")
+        data = await self._request(
+            "GET",
+            f"/api/sw/projects/{seg}/activities",
+            feishu_open_id=feishu_open_id,
+        )
         rows = data.get("existing") or []
         names: list[str] = []
         for row in rows:
@@ -512,6 +548,24 @@ class SocialWorkClient:
             "POST",
             f"/api/projects/{seg_p}/activities/{seg_a}/upload",
             data={"sub": sub or ""},
+            files={"file": (filename, data, content_type)},
+            feishu_open_id=feishu_open_id,
+        )
+
+    async def upload_public_kb_bytes(
+        self,
+        filename: str,
+        data: bytes,
+        *,
+        category: str = "其他",
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """直接将文档字节上传归档到公共知识库（共享参考资料）。"""
+        content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        return await self._request(
+            "POST",
+            "/api/kb/public/upload",
+            data={"category": category or "其他"},
             files={"file": (filename, data, content_type)},
             feishu_open_id=feishu_open_id,
         )

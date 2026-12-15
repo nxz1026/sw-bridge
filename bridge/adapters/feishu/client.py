@@ -112,8 +112,10 @@ class FeishuClient:
 
         text = out.decode("utf-8", "replace").strip()
         if not text:
-            detail = err.decode("utf-8", "replace").strip()[:300]
-            raise AdapterError(f"lark-cli 无输出（{proc.returncode}）：{detail}")
+            detail = err.decode("utf-8", "replace").strip()
+            if detail.startswith("{"):
+                return lark_result(detail)
+            raise AdapterError(f"lark-cli 无输出（{proc.returncode}）：{detail[:300]}")
         return lark_result(text)
 
     async def list_messages(

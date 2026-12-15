@@ -128,12 +128,13 @@ def _sender_id_of(sender: dict, ev: dict) -> str:
         for key in ("open_id", "user_id", "union_id"):
             if sid.get(key):
                 return str(sid[key])
-    elif sid:
+    elif sid and not str(sid).startswith("om_"):
         return str(sid)
-    for key in ("open_id", "user_id", "union_id", "id", "sender_id"):
-        value = sender.get(key) or ev.get(key)
-        if isinstance(value, str) and value:
-            return value
+    for key in ("open_id", "user_id", "union_id", "sender_open_id", "sender_id", "id"):
+        for src in (sender, ev):
+            value = src.get(key)
+            if isinstance(value, str) and value and not value.startswith("om_"):
+                return value
     return ""
 
 

@@ -204,6 +204,7 @@ def _make_handler(
         notify=notify,
         auto_field_note=True,
         decision_router=decision_router,
+        pass_user_identity=cfg.sw.pass_user_identity,
     )
 
 
@@ -309,6 +310,7 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
         notify=notify,
         inbox=inbox,
         flush_inbox=flush_inbox,
+        pass_user_identity=cfg.sw.pass_user_identity,
     )
     logger.info("适配器：%s", ", ".join(a.name for a in adapters))
 

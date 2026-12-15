@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any, Awaitable, Callable
 
 from ..adapters.base import Adapter, MessageHandler
+from bridge.sw_client import SwApiError, use_feishu_open_id
+
 from . import cards, commands
 from .inbox import PendingInbox, StashedItem
 from .models import InboundMessage, Media, Reply
@@ -122,6 +124,7 @@ def build_handler(
     notify: Any = None,
     auto_field_note: bool = False,
     decision_router: Any = None,
+    pass_user_identity: bool = False,
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
@@ -199,7 +202,32 @@ def build_handler(
         b["task"] = asyncio.create_task(_flush_photo_batch(key))
 
     async def handle(msg: InboundMessage) -> Reply | None:
-        try:
+        oid = msg.sender_id if (pass_user_identity and msg.adapter == "feishu") else None
+        with use_feishu_open_id(oid):
+            try:
+                return await _handle_inner(msg)
+            except SwApiError as exc:
+                if exc.status_code == 403 and "尚未绑定" in str(exc):
+                    bind_tok = ""
+                    if oid and catalog is not None and hasattr(catalog.client, "create_feishu_bind_token"):
+                        try:
+                            bind_tok = await catalog.client.create_feishu_bind_token(oid)
+                        except Exception:  # noqa: BLE001 - 取 token 失败仍退回普通绑定引导
+                            logger.warning("签发飞书绑定 token 失败", exc_info=True)
+                    return Reply(
+                        "请先绑定社工工作台账号",
+                        card=cards.bind_prompt_card(bind_token=bind_tok),
+                    )
+                logger.exception("处理消息失败：%s", msg.message_id)
+                message = f"{type(exc).__name__}: {exc}"
+                return Reply(f"处理失败：{message}", card=cards.error_card(message=message))
+            except Exception as exc:  # noqa: BLE001 - 契约要求永不抛
+                logger.exception("处理消息失败：%s", msg.message_id)
+                message = f"{type(exc).__name__}: {exc}"
+                return Reply(f"处理失败：{message}", card=cards.error_card(message=message))
+
+    async def _handle_inner(msg: InboundMessage) -> Reply | None:
+        if True:
             session = sessions.get(msg.adapter, msg.chat_id)
             stale = sessions.is_stale(msg.adapter, msg.chat_id) if inbox is not None else False
             # 项目一旦在会话里选过，活动就以会话为准——哪怕它是空串
@@ -237,6 +265,7 @@ def build_handler(
                             project=project,
                             activity=activity,
                             hint=reason,
+                            show_public_kb=True,
                         ),
                         data={"ok": True, "kind": "stashed", "count": stashed_cnt},
                     )
@@ -401,10 +430,6 @@ def build_handler(
                     dry_run=dry_run,
                 )
             return Reply(commands.render_help(), card=cards.help_card())
-        except Exception as exc:  # noqa: BLE001 - 契约要求永不抛
-            logger.exception("处理消息失败：%s", msg.message_id)
-            message = f"{type(exc).__name__}: {exc}"
-            return Reply(f"处理失败：{message}", card=cards.error_card(message=message))
 
     return handle
 

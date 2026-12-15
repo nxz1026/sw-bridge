@@ -388,11 +388,32 @@ class FeishuAdapter(Adapter):
         }
         arg, path = self._card_arg(payload)
         try:
-            data = await self.run(
-                "api", "POST", "/open-apis/speech_to_text/v1/speech/file_recognize",
-                "--as", "bot",
-                "--data", arg,
-            )
+            data: dict[str, Any] | None = None
+            for attempt in range(3):
+                try:
+                    data = await self.run(
+                        "api", "POST", "/open-apis/speech_to_text/v1/speech/file_recognize",
+                        "--as", "bot",
+                        "--data", arg,
+                    )
+                    break
+                except AdapterError as exc:
+                    msg = str(exc)
+                    is_rate_limit = (
+                        "rate_limit" in msg
+                        or "99991400" in msg
+                        or "frequency limit" in msg
+                    )
+                    if not is_rate_limit:
+                        raise
+                    if attempt < 2:
+                        delay = 1.0 * (2 ** attempt)
+                        log.warning("飞书语音识别触发限流，%.1fs 后第 %d 次重试", delay, attempt + 2)
+                        await asyncio.sleep(delay)
+                    else:
+                        raise AdapterError(
+                            "飞书语音识别触发频率限制（99991400），请稍后重发语音或改用文字"
+                        ) from exc
         finally:
             self._drop_file(path)
         return str((data or {}).get("recognition_text") or "").strip()
