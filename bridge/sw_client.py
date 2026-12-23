@@ -117,6 +117,11 @@ def _error_from_response(response: httpx.Response) -> SwApiError:
             hint = str(error.get("hint") or "")
         elif isinstance(error, str) and error:
             message = error
+        elif isinstance(payload.get("detail"), str) and payload["detail"]:
+            # 非 /api/sw/* 端点（如通讯录）的错误体是 {"detail": "...", "code": "..."}
+            message = payload["detail"]
+            if isinstance(payload.get("code"), str) and payload["code"]:
+                code = payload["code"]
 
     return SwApiError(
         code,
@@ -505,6 +510,31 @@ class SocialWorkClient:
         return await self._request(
             "GET",
             f"/api/projects/{project_seg}/activities/{activity_seg}/field-notes",
+        )
+
+    # ------------------------------------------------------------------
+    # 人员通讯录（/api/people）。身份由 X-Feishu-Open-Id 决定，权限与脱敏全在服务端。
+    # ------------------------------------------------------------------
+    async def people_search(self, q: str, *, limit: int = 20) -> dict[str, Any]:
+        return await self._request(
+            "GET", "/api/people", params={"q": q, "limit": limit, "status": "active"}
+        )
+
+    async def people_detail(self, person_id: int) -> dict[str, Any]:
+        return await self._request("GET", f"/api/people/{int(person_id)}")
+
+    async def people_create(self, body: dict[str, Any], *, force: bool = False) -> dict[str, Any]:
+        return await self._request(
+            "POST", "/api/people", json={**body, "force": bool(force)}
+        )
+
+    async def people_add_note(
+        self, person_id: int, content: str, *, source: str = "feishu"
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            f"/api/people/{int(person_id)}/notes",
+            json={"content": content, "source": source},
         )
 
     async def run_brief_async(

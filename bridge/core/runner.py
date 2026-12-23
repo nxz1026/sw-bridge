@@ -19,6 +19,7 @@ from . import cards, commands
 from .debounce import PhotoBatchBuffer
 from .inbox import PendingInbox, StashedItem
 from .models import InboundMessage, Media, Reply
+from .people_cmd import PeopleCommands
 from .pipeline import FileFlow, ImageFlow, LinkFlow, extract_wx_urls
 from .sessions import SessionStore
 from .voice_flow import handle_voice_messages
@@ -129,7 +130,12 @@ def build_handler(
     decision_router: Any = None,
     voice_analyzer: Any = None,
     pass_user_identity: bool = False,
+    people: Any = None,
 ) -> MessageHandler:
+    # 通讯录指令：uploader 是真实的社工 API 客户端（有 people_search）才启用，
+    # 单测里的假 uploader 不受影响。
+    if people is None and uploader is not None and hasattr(uploader, "people_search"):
+        people = PeopleCommands(uploader)
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
     # pending_brief_after_photos 必须保持同一个 dict：voice_flow 往里写、
@@ -302,6 +308,12 @@ def build_handler(
                 urls = extract_wx_urls(msg.text or "")
                 if urls:
                     return await link_flow.run(urls)
+
+            if people is not None and not dry_run:
+                people_reply = await people.try_handle(msg, session)
+                if people_reply is not None:
+                    sessions.touch(msg.adapter, msg.chat_id)
+                    return people_reply
 
             command = commands.parse(msg.text or "")
             if command is None:
