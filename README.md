@@ -28,6 +28,7 @@ bridge/
     rag.py             库内问答：检索证据 + 手机一屏精简 LLM 合成
     actions.py         卡片回调（选项目/活动、刷新、生成简报、查缺件、提交审阅）
     cards.py           飞书卡片 JSON 2.0 构造器（text_tag_list / collapsible_panel / open_url）
+    debounce.py        多图 3 秒防抖缓冲（连发合并成一张汇总卡片）
     pipeline.py        图片流（OCR→改名→三分流）、文件流（智能归目录）、公众号链接入库
     runner.py          建 handler（3 秒多图防抖、免前缀现场模式、极简 3 行兜底卡）、退避重启
   adapters/          IM 差异全在这里
@@ -105,8 +106,7 @@ journalctl --user -u sw-bridge.service -f
   清单 60 秒自动过期，也可点卡片底部「刷新清单」立即重取
 - 社工服务端 `social-worker` **零改动**，只调它的 HTTP API
 - API 在本机 `127.0.0.1:8001`，图片不出机器
-- 飞书一个应用**同时只能一条事件长连接**。专用应用 `cli_a954bc4ca37ddcd4` 上仍有 1 个不可见实例占着（`online_instance_cnt=1`，本机无进程持有），所以先跑轮询；长连接一旦释放，把 `transport` 改 `"long"` 重启即可，代码无需改动
-- 轮询模式下用户发消息后飞书仍会弹一次 `Internal error`——那是飞书推送事件失败的提示，不是桥接报错，切长连接后消失
+- 飞书一个应用**同时只能一条事件长连接**：当前线上用专用应用 `cli_aabfdf78d678dbc6`（lark-cli profile `sw-bridge`）独占一条 `transport = "long"`，`sw-bridge.service` 常驻；不要再在其它进程里跑同一应用的事件长连接，否则互踢。历史遗留的旧应用 `cli_a954bc4ca37ddcd4` 已弃用，仅 `docs/方案.md` 留档
 - **`open_id` 是应用级的**：换应用后同一个人的 `open_id` 会变，旧值发给新应用报 `99992361 invalid open_id`
 
 ## 历史

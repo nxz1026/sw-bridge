@@ -16,6 +16,7 @@ from ..adapters.base import Adapter, MessageHandler
 from bridge.sw_client import SwApiError, use_feishu_open_id
 
 from . import cards, commands
+from .debounce import PhotoBatchBuffer
 from .inbox import PendingInbox, StashedItem
 from .models import InboundMessage, Media, Reply
 from .pipeline import FileFlow, ImageFlow, LinkFlow, extract_wx_urls
@@ -131,7 +132,8 @@ def build_handler(
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
-    photo_batches: dict[tuple[str, str], dict[str, Any]] = {}
+    # pending_brief_after_photos 必须保持同一个 dict：voice_flow 往里写、
+    # PhotoBatchBuffer 读后清，跨函数共享是防抖触发自动简报的关键。
     pending_brief_after_photos: dict[tuple[str, str], tuple[str, str]] = {}
     if voice_analyzer is None:
         voice_analyzer = VoiceIntentAnalyzer(
@@ -164,99 +166,12 @@ def build_handler(
         except Exception:  # noqa: BLE001 - 后台推送失败不能炸进程
             logger.exception("后台生成并推送简报失败：%s/%s", project, activity)
 
-    async def _flush_photo_batch(key: tuple[str, str]) -> None:
-        await asyncio.sleep(photo_debounce_seconds)
-        batch = photo_batches.pop(key, None)
-        if not batch or notify is None:
-            return
-        adapter_name, chat_id = key
-        card = cards.batch_photo_card(
-            project=batch["project"],
-            activity=batch["activity"],
-            saved=batch["saved"],
-            skipped=batch["skipped"],
-            failed=batch["failed"],
-            activity_photos=batch["activity_photos"],
-            material_photos=batch["material_photos"],
-            invoices=batch["invoices"],
-            files_detail=batch["files_detail"],
-        )
-        txt = (
-            f"现场素材已收录（{batch['project']} / {batch['activity']}）："
-            f"新收录 {batch['saved']} 张，跳过重复 {batch['skipped']} 张"
-        )
-        await notify(adapter_name, chat_id, Reply(txt, card=card))
-        pending_target = pending_brief_after_photos.get(key)
-        if (
-            pending_target == (batch["project"], batch["activity"])
-            and batch["saved"] > 0
-        ):
-            pending_brief_after_photos.pop(key, None)
-            await notify(
-                adapter_name,
-                chat_id,
-                Reply(
-                    f"照片已收齐，正在按你的语音预约为「{batch['activity']}」自动生成带图简报…",
-                    card=cards.brief_card(
-                        project=batch["project"],
-                        activity=batch["activity"],
-                        pending_task_id="pending",
-                    ),
-                ),
-            )
-            asyncio.create_task(
-                _trigger_brief_and_push(
-                    adapter_name, chat_id, batch["project"], batch["activity"]
-                )
-            )
-
-    def _record_debounced_photo(
-        msg: InboundMessage, project: str, activity: str, reply: Reply
-    ) -> None:
-        key = (msg.adapter, msg.chat_id)
-        data = reply.data or {}
-        res = data.get("result") or {}
-        skipped = bool(res.get("skipped")) and not res.get("saved")
-        ok = bool(data.get("ok"))
-        cat = str(data.get("category") or "activity")
-        renamed = str(data.get("renamed") or "")
-        b = photo_batches.get(key)
-        if b is None or b["project"] != project or b["activity"] != activity:
-            b = {
-                "project": project,
-                "activity": activity,
-                "saved": 0,
-                "skipped": 0,
-                "failed": 0,
-                "activity_photos": 0,
-                "material_photos": 0,
-                "invoices": 0,
-                "files_detail": [],
-                "task": None,
-            }
-            photo_batches[key] = b
-        if skipped:
-            b["skipped"] += 1
-        elif ok:
-            b["saved"] += 1
-            if cat == "invoice":
-                b["invoices"] += 1
-                if renamed:
-                    b["files_detail"].append(f"[发票] {renamed}")
-            elif cat == "material":
-                b["material_photos"] += 1
-                if renamed:
-                    b["files_detail"].append(f"[物资照] {renamed}")
-            else:
-                b["activity_photos"] += 1
-                if renamed:
-                    b["files_detail"].append(f"[活动照] {renamed}")
-        else:
-            b["failed"] += 1
-        prev = b.get("task")
-        if prev is not None and not prev.done():
-            prev.cancel()
-        b["task"] = asyncio.create_task(_flush_photo_batch(key))
+    photo_buffer = PhotoBatchBuffer(
+        debounce_seconds=photo_debounce_seconds,
+        notify=notify,
+        trigger_brief=_trigger_brief_and_push,
+        pending_brief_after_photos=pending_brief_after_photos,
+    )
 
     async def handle(msg: InboundMessage) -> Reply | None:
         oid = msg.sender_id if (pass_user_identity and msg.adapter == "feishu") else None
@@ -375,7 +290,7 @@ def build_handler(
                     and activity
                     and (res.data or {}).get("kind") == "image"
                 ):
-                    _record_debounced_photo(msg, project, activity, res)
+                    photo_buffer.record_debounced_photo(msg, project, activity, res)
                     return None
                 return res
 

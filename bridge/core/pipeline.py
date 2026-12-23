@@ -88,6 +88,33 @@ async def _call(value: Any) -> Any:
     return value
 
 
+async def _remote_classify(
+    uploader: Any,
+    *,
+    kind: str,
+    filename: str = "",
+    ocr_text: str = "",
+    caption: str = "",
+) -> dict[str, Any]:
+    """优先调服务端统一分类；未实现或失败时返回空字典，由调用方降级本地规则。"""
+    fn = getattr(uploader, "classify", None)
+    if not callable(fn):
+        return {}
+    try:
+        result = await _call(
+            fn(
+                kind=kind,
+                filename=filename,
+                ocr_text=ocr_text,
+                caption=caption,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - 服务端分类失败一律降级本地规则
+        logger.warning("服务端分类失败，降级本地规则：%s", exc)
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
 class ImageFlow:
     def __init__(self, *, ocr: Any, uploader: Any, dry_run: bool = False) -> None:
         self.ocr = ocr
@@ -109,7 +136,16 @@ class ImageFlow:
             text, shot_date, fallback=_fallback_name(project, activity)
         )
         preview = text[:80] if text else "（无）"
-        category = classify_photo_rule(text, filename or name)
+        remote = await _remote_classify(
+            self.uploader,
+            kind="photo",
+            filename=filename or name,
+            ocr_text=text,
+        )
+        category = str(remote.get("category") or "").strip()
+        if category not in {"activity", "material", "invoice"}:
+            category = classify_photo_rule(text, filename or name)
+        subdir = str(remote.get("subdir") or "").strip()
 
         if self.dry_run:
             return Reply(
@@ -123,13 +159,13 @@ class ImageFlow:
         if category == "invoice" and hasattr(self.uploader, "upload_activity_bytes"):
             result = await _call(
                 self.uploader.upload_activity_bytes(
-                    project, activity, name, media_bytes, "12-发票"
+                    project, activity, name, media_bytes, subdir or "12-发票"
                 )
             )
         elif category == "material" and hasattr(self.uploader, "upload_activity_bytes"):
             result = await _call(
                 self.uploader.upload_activity_bytes(
-                    project, activity, name, media_bytes, "10-物资照片资料"
+                    project, activity, name, media_bytes, subdir or "10-物资照片资料"
                 )
             )
         else:
@@ -193,7 +229,14 @@ class FileFlow:
         if ext not in self.ALLOWED_EXTS:
             return Reply(f"不支持的文件类型：{ext or '（无扩展名）'}")
 
-        subdir = classify_document_rule(name) if activity else ""
+        subdir = ""
+        if activity:
+            remote = await _remote_classify(
+                self.uploader, kind="document", filename=name
+            )
+            subdir = str(remote.get("subdir") or "").strip()
+            if not subdir:
+                subdir = classify_document_rule(name)
         target = f"活动目录/{subdir}" if activity else "项目根/报告或其他"
         if self.dry_run:
             return Reply(

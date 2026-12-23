@@ -253,6 +253,42 @@ class SocialWorkClient:
             )
         return data
 
+    async def classify(
+        self,
+        *,
+        kind: str = "photo",
+        filename: str = "",
+        ocr_text: str = "",
+        caption: str = "",
+        use_decision: bool = False,
+    ) -> dict[str, Any]:
+        """调用统一智能分类接口（图片三分流 / 文档子目录分流）。"""
+        body = {
+            "kind": kind,
+            "filename": filename,
+            "ocr_text": ocr_text,
+            "caption": caption,
+            "use_decision": bool(use_decision),
+        }
+        return await self._request("POST", "/api/sw/classify", json=body)
+
+    async def ask(
+        self,
+        question: str,
+        *,
+        project: str = "",
+        max_chars: int = 220,
+        top_k: int = 5,
+    ) -> dict[str, Any]:
+        """调用统一智能问答接口。"""
+        body = {
+            "question": question,
+            "project": project,
+            "max_chars": int(max_chars),
+            "top_k": int(top_k),
+        }
+        return await self._request("POST", "/api/sw/ask", json=body)
+
     async def me(self, *, feishu_open_id: str | None = None) -> dict[str, Any]:
         """当前 token 对应的账号信息。"""
         return await self._request("GET", "/api/sw/me", feishu_open_id=feishu_open_id)

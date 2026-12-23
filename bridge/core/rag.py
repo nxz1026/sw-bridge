@@ -266,12 +266,41 @@ class Retriever:
         return chunks[index][: SNIPPET_CHARS * 2]
 
 
+def _format_remote_answer(data: Any) -> str:
+    """格式化服务端 /api/sw/ask 返回；无有效答案时返回空串以便回退本地链路。"""
+    if not isinstance(data, dict):
+        return ""
+    answer = str(data.get("answer") or "").strip()
+    if not answer:
+        return ""
+    titles: list[str] = []
+    for item in data.get("sources") or []:
+        if isinstance(item, dict):
+            title = str(item.get("title") or "").strip()
+        else:
+            title = str(item).strip()
+        if title and title not in titles:
+            titles.append(title)
+    if titles:
+        return f"{answer}\n\n参考来源：" + "；".join(titles[:3])
+    return answer
+
+
 class Answerer:
     """证据 + 问题 → 回答。模型不可用时退回纯统计文本。"""
 
-    def __init__(self, llm: Any, retriever: Retriever) -> None:
+    def __init__(
+        self,
+        llm: Any,
+        retriever: Retriever,
+        *,
+        sw_client: Any = None,
+        prefer_remote: bool = False,
+    ) -> None:
         self.llm = llm
         self.retriever = retriever
+        self.sw_client = sw_client if sw_client is not None else getattr(retriever, "sw", None)
+        self.prefer_remote = bool(prefer_remote)
 
     @property
     def ready(self) -> bool:
@@ -280,6 +309,20 @@ class Answerer:
     async def answer(
         self, question: str, *, project: str | None = None
     ) -> tuple[str, Evidence]:
+        ask = getattr(self.sw_client, "ask", None)
+        if (not self.ready or self.prefer_remote) and callable(ask):
+            try:
+                data = await ask(question, project=project or "", max_chars=220)
+            except Exception as exc:  # noqa: BLE001 - 服务端问答失败降级本地检索
+                log.warning("服务端问答失败，降级本地检索：%s", exc)
+            else:
+                remote_text = _format_remote_answer(data)
+                if remote_text:
+                    return (
+                        remote_text,
+                        Evidence(summary={}, table="", scope=project),
+                    )
+
         evidence = await self.retriever.evidence(question, project=project)
         if not self.ready:
             return ("（未配置大模型，先给你库里的统计）\n\n" + evidence.table, evidence)
