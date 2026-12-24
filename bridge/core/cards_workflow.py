@@ -180,9 +180,10 @@ def brief_card(
     error: str | None = None,
     pending_task_id: str | None = None,
     public_url: str = "https://shegong.me",
+    login_token: str = "",
 ) -> Card:
     """带图简报生成状态/结果卡。"""
-    act_url = _act_url(public_url, project, activity)
+    act_url = _act_url(public_url, project, activity, login_token=login_token)
 
     if pending_task_id:
         body: list[Card] = [
@@ -308,9 +309,10 @@ def workflow_card(
     workflow: dict[str, Any],
     precheck: dict[str, Any] | None = None,
     public_url: str = "https://shegong.me",
+    login_token: str = "",
 ) -> Card:
     """提交督导审阅结果 + AI 预审卡。"""
-    act_url = _act_url(public_url, project, activity)
+    act_url = _act_url(public_url, project, activity, login_token=login_token)
     status = str(workflow.get("status") or "submitted")
     pre = precheck or workflow.get("precheck") or {}
     verdict = str(pre.get("verdict") or "")

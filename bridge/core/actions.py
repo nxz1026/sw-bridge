@@ -146,6 +146,18 @@ def build_action_handler(
 ):
     """返回 ``ActionHandler``：吃 ``ActionEvent``，吐要回填的卡片。"""
 
+    async def _issue_login_token(oid: str | None) -> str:
+        if not oid:
+            return ""
+        client = uploader if hasattr(uploader, "create_feishu_login_token") else getattr(catalog, "client", None)
+        if client is None or not hasattr(client, "create_feishu_login_token"):
+            return ""
+        try:
+            return str(await client.create_feishu_login_token(oid) or "").strip()
+        except Exception:  # noqa: BLE001 - 拿不到票据静默降级为普通 URL
+            log.debug("签发飞书免登票据失败，降级普通链接", exc_info=True)
+            return ""
+
     async def _deliver_brief_reply(
         adapter_name: str,
         chat_id: str,
@@ -165,6 +177,7 @@ def build_action_handler(
         task_id: str,
         *,
         message_id: str | None = None,
+        open_id: str | None = None,
     ) -> None:
         import asyncio
 
@@ -175,17 +188,23 @@ def build_action_handler(
                 status = str((st or {}).get("status") or "")
                 if status == "done":
                     res = st.get("result") if isinstance(st, dict) else {}
+                    login_tok = await _issue_login_token(open_id)
                     reply = Reply(
                         f"简报草稿已就绪：{(res or {}).get('path') or activity}",
-                        card=cards.brief_card(project=project, activity=activity, result=res),
+                        card=cards.brief_card(
+                            project=project, activity=activity, result=res, login_token=login_tok
+                        ),
                     )
                     await _deliver_brief_reply(adapter_name, chat_id, message_id, reply)
                     return
                 if status == "failed":
                     err = str((st or {}).get("error") or "未知错误")
+                    login_tok = await _issue_login_token(open_id)
                     reply = Reply(
                         f"简报生成失败：{err}",
-                        card=cards.brief_card(project=project, activity=activity, error=err),
+                        card=cards.brief_card(
+                            project=project, activity=activity, error=err, login_token=login_tok
+                        ),
                     )
                     await _deliver_brief_reply(adapter_name, chat_id, message_id, reply)
                     return
@@ -471,6 +490,7 @@ def build_action_handler(
                             activity,
                             task_id,
                             message_id=event.message_id or None,
+                            open_id=FEISHU_OPEN_ID.get() or None,
                         )
                     )
                 return Reply(
@@ -521,9 +541,12 @@ def build_action_handler(
                 res = await uploader.submit_workflow(project, activity, ai_precheck=True)
                 wf = res.get("workflow") if isinstance(res, dict) and isinstance(res.get("workflow"), dict) else (res or {})
                 pre = res.get("precheck") if isinstance(res, dict) else None
+                login_tok = await _issue_login_token(FEISHU_OPEN_ID.get() or None)
                 return Reply(
                     f"已提交 {project}/{activity} 督导审阅",
-                    card=cards.workflow_card(project=project, activity=activity, workflow=wf, precheck=pre),
+                    card=cards.workflow_card(
+                        project=project, activity=activity, workflow=wf, precheck=pre, login_token=login_tok
+                    ),
                     data={"kind": "workflow", "project": project, "activity": activity, "result": res},
                 )
 

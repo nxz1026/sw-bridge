@@ -156,9 +156,17 @@ def _action_stack(
     return out
 
 
-def _act_url(public_url: str, project: str, activity: str) -> str:
+def _act_url(
+    public_url: str,
+    project: str,
+    activity: str,
+    *,
+    login_token: str = "",
+) -> str:
+    base = public_url.rstrip("/")
+    query = f"?feishu_login={quote(login_token, safe='')}" if login_token else ""
     return (
-        f"{public_url.rstrip('/')}/app/#/project/{quote(project, safe='')}"
+        f"{base}/app/{query}#/project/{quote(project, safe='')}"
         f"/activity/{quote(activity, safe='')}"
     )
 

@@ -108,10 +108,19 @@ async def route_text_message(
 
                 if isinstance(mid, str) and mid.strip():
                     import asyncio
+                    from bridge.sw_client import FEISHU_OPEN_ID
+
+                    captured_oid = FEISHU_OPEN_ID.get() or None
 
                     async def _finish_brief() -> None:
                         try:
-                            done_reply = await _poll_brief_task(uploader, tid, project=project, activity=activity)
+                            done_reply = await _poll_brief_task(
+                                uploader,
+                                tid,
+                                project=project,
+                                activity=activity,
+                                open_id=captured_oid,
+                            )
                             await update_card(msg.adapter, msg.chat_id, mid, done_reply)
                         except Exception:
                             import logging

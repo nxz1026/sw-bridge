@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from typing import Any, Awaitable, Callable
 
 from ..adapters.base import Adapter, MessageHandler
-from bridge.sw_client import SwApiError, use_feishu_open_id
+from bridge.sw_client import FEISHU_OPEN_ID, SwApiError, use_feishu_open_id
 
 from . import cards, commands
 from .debounce import PhotoBatchBuffer
@@ -386,6 +386,18 @@ async def _handle_field_note(
     )
 
 
+async def _issue_login_token(uploader: Any, oid: str | None = None) -> str:
+    """为已绑定的飞书用户申请 60s 一次性 Web 免登票据，失败静默降级为普通 URL。"""
+    target = oid if oid is not None else (FEISHU_OPEN_ID.get() or "")
+    if not target or uploader is None or not hasattr(uploader, "create_feishu_login_token"):
+        return ""
+    try:
+        return str(await _resolve(uploader.create_feishu_login_token(target)) or "").strip()
+    except Exception:  # noqa: BLE001 - 签发失败不能影响卡片正常推送
+        logger.debug("签发飞书免登票据失败，降级普通链接", exc_info=True)
+        return ""
+
+
 async def _poll_brief_task(
     uploader: Any,
     task_id: str,
@@ -394,6 +406,7 @@ async def _poll_brief_task(
     activity: str,
     poll_interval: float = 2.0,
     timeout_seconds: float = 180.0,
+    open_id: str | None = None,
 ) -> Reply:
     deadline = asyncio.get_running_loop().time() + timeout_seconds
     while asyncio.get_running_loop().time() < deadline:
@@ -401,16 +414,22 @@ async def _poll_brief_task(
         status = str((st or {}).get("status") or "")
         if status == "done":
             res = st.get("result") if isinstance(st, dict) else {}
+            login_tok = await _issue_login_token(uploader, open_id)
             return Reply(
                 f"简报草稿已生成：{(res or {}).get('path') or activity}",
-                card=cards.brief_card(project=project, activity=activity, result=res),
+                card=cards.brief_card(
+                    project=project, activity=activity, result=res, login_token=login_tok
+                ),
                 data={"ok": True, "kind": "brief", "task_id": task_id, "result": res},
             )
         if status == "failed":
             err = str((st or {}).get("error") or "未知错误")
+            login_tok = await _issue_login_token(uploader, open_id)
             return Reply(
                 f"简报生成失败：{err}",
-                card=cards.brief_card(project=project, activity=activity, error=err),
+                card=cards.brief_card(
+                    project=project, activity=activity, error=err, login_token=login_tok
+                ),
                 data={"ok": False, "kind": "brief", "task_id": task_id, "error": err},
             )
         await asyncio.sleep(poll_interval)
@@ -504,9 +523,12 @@ async def _handle_submit_review(
     res = await _resolve(uploader.submit_workflow(project, activity, ai_precheck=True))
     wf = res.get("workflow") if isinstance(res, dict) and isinstance(res.get("workflow"), dict) else (res or {})
     pre = res.get("precheck") if isinstance(res, dict) else None
+    login_tok = await _issue_login_token(uploader)
     return Reply(
         f"已提交 {project}/{activity} 督导审阅",
-        card=cards.workflow_card(project=project, activity=activity, workflow=wf, precheck=pre),
+        card=cards.workflow_card(
+            project=project, activity=activity, workflow=wf, precheck=pre, login_token=login_tok
+        ),
         data={"ok": True, "kind": "workflow", "project": project, "activity": activity, "result": res},
     )
 

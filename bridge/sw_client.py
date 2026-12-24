@@ -308,6 +308,16 @@ class SocialWorkClient:
         )
         return str(data.get("token") or "").strip()
 
+    async def create_feishu_login_token(self, open_id: str) -> str:
+        """为已绑定的飞书 open_id 申请 60s 一次性 Web 免登票据。"""
+        data = await self._request(
+            "POST",
+            "/api/sw/feishu/login-token",
+            feishu_open_id="",
+            json={"open_id": open_id},
+        )
+        return str(data.get("token") or "").strip()
+
     async def projects(self, *, feishu_open_id: str | None = None) -> list[str]:
         """有读/写权限的现场项目名清单（排除公共知识库「共享参考资料」）。"""
         me = await self.me(feishu_open_id=feishu_open_id)
