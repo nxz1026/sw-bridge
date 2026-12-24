@@ -17,34 +17,34 @@ def _run(coro):
 
 
 def test_act_url_with_and_without_login_token():
-    plain = _act_url("https://shegong.me", "惠民", "重阳茶话会")
+    plain = _act_url("https://shegong.me", "A社区", "重阳茶话会")
     assert plain == "https://shegong.me/app/#/project/%E6%83%A0%E6%B0%91/activity/%E9%87%8D%E9%98%B3%E8%8C%B6%E8%AF%9D%E4%BC%9A"
 
-    sso = _act_url("https://shegong.me", "惠民", "重阳茶话会", login_token="tk_abc+1")
+    sso = _act_url("https://shegong.me", "A社区", "重阳茶话会", login_token="tk_abc+1")
     assert "?feishu_login=tk_abc%2B1#/project/" in sso
 
 
 def test_brief_and_workflow_cards_attach_login_token():
-    bc = cards.brief_card(project="惠民", activity="重阳", result={"images": 2}, login_token="tk_1")
+    bc = cards.brief_card(project="A社区", activity="重阳", result={"images": 2}, login_token="tk_1")
     el = bc["body"]["elements"][-1]; btn = el["columns"][0]["elements"][0] if "columns" in el else el
     from urllib.parse import unquote
     assert "feishu_login=tk_1" in unquote(btn["behaviors"][0]["default_url"])
 
-    wc = cards.workflow_card(project="惠民", activity="重阳", workflow={"status": "submitted"}, login_token="tk_2")
+    wc = cards.workflow_card(project="A社区", activity="重阳", workflow={"status": "submitted"}, login_token="tk_2")
     wbtn = wc["body"]["elements"][-1]
     assert "feishu_login=tk_2" in unquote(wbtn["behaviors"][0]["default_url"])
 
 
 def test_submit_review_action_attaches_ticket_and_degrades_gracefully(tmp_path):
     sessions = SessionStore(str(tmp_path / "sessions.json"))
-    sessions.set_project("feishu", "oc_1", "惠民")
+    sessions.set_project("feishu", "oc_1", "A社区")
     sessions.set_activity("feishu", "oc_1", "重阳")
 
     class _FakeCatalog:
         client = None
 
         async def projects(self, *, refresh: bool = False):
-            return ["惠民"]
+            return ["A社区"]
 
         async def activities(self, project: str | None, *, refresh: bool = False):
             return ["重阳"]

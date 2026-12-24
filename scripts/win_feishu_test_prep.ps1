@@ -46,7 +46,7 @@ function New-TextImage {
 New-TextImage `
     -FilePath (Join-Path $OutDir "01_WIN_E2E_活动现场照.png") `
     -Lines @(
-        "惠民社区 居民议事会活动现场",
+        "A社区社区 居民议事会活动现场",
         "时间：2026年12月14日",
         "参与居民合影与现场交流",
         "标记：WIN_E2E_ACTIVITY"
@@ -75,8 +75,8 @@ New-TextImage `
 # 4. 签到表文档 → 预期触发文档分流 → 03-签到表
 $SignPath = Join-Path $OutDir "04_WIN_E2E_活动签到表.txt"
 @"
-惠民社区活动签到表（WIN_E2E 自动测试文件，测试后可删除）
-1. 张阿姨 - 已签到
+A社区社区活动签到表（WIN_E2E 自动测试文件，测试后可删除）
+1. 居民A - 已签到
 2. 李大爷 - 已签到
 3. 王师傅 - 已签到
 "@ | Set-Content -Path $SignPath -Encoding UTF8

@@ -59,7 +59,7 @@ _PROJECT_NOISE = ("保障资金项目", "激励资金项目", "资金项目", "�
 
 
 def _short_project(project: str) -> str:
-    """``花都社区保障资金项目`` → ``花都``；去完为空就退回原名。"""
+    """``B社区保障资金项目`` → ``B社区``；去完为空就退回原名。"""
     out = project or ""
     for noise in _PROJECT_NOISE:
         out = out.replace(noise, "")
@@ -68,7 +68,7 @@ def _short_project(project: str) -> str:
 
 
 def _fallback_name(project: str, activity: str) -> str:
-    """OCR 没认到字时的兜底名：「花都 16-微创投公益行动-第一期」。"""
+    """OCR 没认到字时的兜底名：「B社区 16-微创投公益行动-第一期」。"""
     parts = [p for p in (_short_project(project), (activity or "").strip()) if p]
     return " ".join(parts)
 

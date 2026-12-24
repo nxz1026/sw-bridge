@@ -90,7 +90,7 @@ async def test_image_flow_dry_run_does_not_upload() -> None:
     flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=True)
 
     reply = await flow.run(
-        b"jpeg-bytes", project="惠民项目", activity="走访", shot_date="2026-12-06"
+        b"jpeg-bytes", project="A社区项目", activity="走访", shot_date="2026-12-06"
     )
 
     assert reply.text.startswith("[演练] 将入库：")
@@ -106,16 +106,16 @@ async def test_image_flow_uploads_renamed_file() -> None:
     flow = ImageFlow(ocr=FakeOcr("签到表"), uploader=uploader)
 
     reply = await flow.run(
-        b"jpeg-bytes", project="惠民项目", activity="走访", shot_date="2026-12-06"
+        b"jpeg-bytes", project="A社区项目", activity="走访", shot_date="2026-12-06"
     )
 
     assert reply.text.startswith("已入库：2026-12-06_签到表.jpg")
     assert "识别文字：签到表" in reply.text
-    assert "项目：惠民项目" in reply.text
+    assert "项目：A社区项目" in reply.text
     assert "活动：走访" in reply.text
 
     call = uploader.photo_calls[0]
-    assert call["project"] == "惠民项目"
+    assert call["project"] == "A社区项目"
     assert call["activity"] == "走访"
     assert call["shot_date"] == "2026-12-06"
     name, content, content_type = call["files"][0]
@@ -172,14 +172,14 @@ async def test_file_flow_with_activity_uploads_to_activity_dir() -> None:
     flow = FileFlow(uploader=uploader)
 
     reply = await flow.run(
-        "签到表.xlsx", b"xlsx-bytes", project="惠民", activity="端午活动"
+        "签到表.xlsx", b"xlsx-bytes", project="A社区", activity="端午活动"
     )
 
     assert "文档已入库：签到表.xlsx" in reply.text
     assert "活动：端午活动" in reply.text
     # v2.1 智能文档分流：「签到表.xlsx」直入 03-签到表
     assert uploader.activity_calls == [
-        ("惠民", "端午活动", "签到表.xlsx", b"xlsx-bytes", "03-签到表")
+        ("A社区", "端午活动", "签到表.xlsx", b"xlsx-bytes", "03-签到表")
     ]
     assert uploader.project_calls == []
 
@@ -190,11 +190,11 @@ async def test_file_flow_without_activity_uploads_to_project_root() -> None:
     flow = FileFlow(uploader=uploader)
 
     reply = await flow.run(
-        "结项报告.pdf", b"pdf-bytes", project="惠民", activity=None
+        "结项报告.pdf", b"pdf-bytes", project="A社区", activity=None
     )
 
     assert "位置：项目根" in reply.text
-    assert uploader.project_calls == [("惠民", "结项报告.pdf", b"pdf-bytes")]
+    assert uploader.project_calls == [("A社区", "结项报告.pdf", b"pdf-bytes")]
     # 文档不猜编号，统一进「13-其他佐证」
     assert uploader.activity_calls == []
 
@@ -228,7 +228,7 @@ async def test_file_flow_dry_run_does_not_upload() -> None:
 
 
 def _store(
-    tmp_path: Path, project: str | None = "惠民", activity: str | None = "走访"
+    tmp_path: Path, project: str | None = "A社区", activity: str | None = "走访"
 ) -> SessionStore:
     return SessionStore(
         str(tmp_path / "state.json"),
@@ -427,14 +427,14 @@ async def test_runner_stop_is_idempotent(tmp_path: Path) -> None:
 
 @run_async
 async def test_handler_status_returns_card(tmp_path: Path) -> None:
-    handler = _handler(_store(tmp_path, project="花都", activity="走访"))
+    handler = _handler(_store(tmp_path, project="B社区", activity="走访"))
 
     reply = await handler(_msg("状态"))
 
     assert reply is not None
     assert reply.card is not None
     assert reply.card["schema"] == "2.0"
-    assert "花都" in json.dumps(reply.card, ensure_ascii=False)
+    assert "B社区" in json.dumps(reply.card, ensure_ascii=False)
     assert reply.text  # 必须有文本兜底
 
 
@@ -474,7 +474,7 @@ async def test_image_flow_retries_when_duplicate_batch(tmp_path):
     flow = ImageFlow(ocr=FakeOcr("会议记录"), uploader=uploader)
 
     reply = await flow.run(
-        b"img", shot_date="2026-12-07", project="惠民", activity="01-走访调研-第一期"
+        b"img", shot_date="2026-12-07", project="A社区", activity="01-走访调研-第一期"
     )
 
     assert len(uploader.calls) == 2
@@ -492,7 +492,7 @@ async def test_image_flow_does_not_retry_other_errors(tmp_path):
 
     flow = ImageFlow(ocr=FakeOcr("会议记录"), uploader=_Boom())
     try:
-        await flow.run(b"img", shot_date="2026-12-07", project="惠民", activity="x")
+        await flow.run(b"img", shot_date="2026-12-07", project="A社区", activity="x")
     except RuntimeError as exc:
         assert "VALIDATION" in str(exc)
     else:  # pragma: no cover

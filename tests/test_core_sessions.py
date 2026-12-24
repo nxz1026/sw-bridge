@@ -30,20 +30,20 @@ def test_get_without_defaults_is_empty(tmp_path: Path) -> None:
 def test_set_project_persists_and_reloads(tmp_path: Path) -> None:
     path = tmp_path / "state.json"
     store = SessionStore(str(path))
-    store.set_project("feishu", "oc_1", "惠民项目")
+    store.set_project("feishu", "oc_1", "A社区项目")
     store.set_activity("feishu", "oc_1", "走访调研")
 
     assert path.is_file()
     raw = json.loads(path.read_text(encoding="utf-8"))
     assert raw["version"] == 1
     assert raw["sessions"]["feishu:oc_1"] == {
-        "project": "惠民项目",
+        "project": "A社区项目",
         "activity": "走访调研",
     }
 
     reloaded = SessionStore(str(path))
     session = reloaded.get("feishu", "oc_1")
-    assert session.project == "惠民项目"
+    assert session.project == "A社区项目"
     assert session.activity == "走访调研"
 
 

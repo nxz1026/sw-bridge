@@ -12,9 +12,9 @@ from bridge.core.actions import Catalog, build_action_handler
 from bridge.core.models import ActionEvent
 from bridge.core.sessions import SessionStore
 
-PROJECTS = ["惠民社区保障资金项目", "花都社区激励资金项目"]
+PROJECTS = ["A社区保障资金项目", "B社区社区激励资金项目"]
 ACTIVITIES = {
-    "惠民社区保障资金项目": ["01-走访调研-第一期", "02-联盟成立大会-第一期"],
+    "A社区保障资金项目": ["01-走访调研-第一期", "02-联盟成立大会-第一期"],
 }
 
 
@@ -43,7 +43,7 @@ class MutableSw(FakeSw):
 
     def __init__(self) -> None:
         super().__init__()
-        self.acts = list(ACTIVITIES["惠民社区保障资金项目"])
+        self.acts = list(ACTIVITIES["A社区保障资金项目"])
 
     async def activities(self, project: str) -> list[str]:
         self.activity_calls.append(project)
@@ -73,10 +73,10 @@ async def test_click_project_sets_it_and_clears_activity(tmp_path: Path) -> None
     store.set_project("feishu", "oc_1", "旧项目")
     store.set_activity("feishu", "oc_1", "旧活动")
 
-    reply = await handler(_event("project", "惠民社区保障资金项目"))
+    reply = await handler(_event("project", "A社区保障资金项目"))
 
     session = store.get("feishu", "oc_1")
-    assert session.project == "惠民社区保障资金项目"
+    assert session.project == "A社区保障资金项目"
     assert not session.activity  # 换项目必须清活动
     assert reply is not None and reply.card is not None
     assert "项目已设为" in reply.text
@@ -96,7 +96,7 @@ async def test_click_activity_needs_project_first(tmp_path: Path) -> None:
 @run_async
 async def test_click_activity_sets_it(tmp_path: Path) -> None:
     store, handler = _handler(tmp_path)
-    store.set_project("feishu", "oc_1", "惠民社区保障资金项目")
+    store.set_project("feishu", "oc_1", "A社区保障资金项目")
 
     reply = await handler(_event("activity", "02-联盟成立大会-第一期"))
 
@@ -112,7 +112,7 @@ async def test_unknown_choices_are_rejected(tmp_path: Path) -> None:
     assert bad_project is not None
     assert "没有这个项目" in bad_project.text
 
-    store.set_project("feishu", "oc_1", "惠民社区保障资金项目")
+    store.set_project("feishu", "oc_1", "A社区保障资金项目")
     bad_activity = await handler(_event("activity", "不存在的活动"))
     assert bad_activity is not None
     assert "没有这个活动" in bad_activity.text
@@ -162,10 +162,10 @@ async def test_catalog_reuses_list_within_ttl() -> None:
     sw = MutableSw()
     catalog = Catalog(sw, ttl=60)
 
-    await catalog.activities("惠民社区保障资金项目")
+    await catalog.activities("A社区保障资金项目")
     sw.acts.append("03-新活动")
 
-    assert "03-新活动" not in await catalog.activities("惠民社区保障资金项目")
+    assert "03-新活动" not in await catalog.activities("A社区保障资金项目")
     assert len(sw.activity_calls) == 1
 
 
@@ -174,10 +174,10 @@ async def test_catalog_list_expires_after_ttl() -> None:
     sw = MutableSw()
     catalog = Catalog(sw, ttl=0.0)
 
-    await catalog.activities("惠民社区保障资金项目")
+    await catalog.activities("A社区保障资金项目")
     sw.acts.append("03-新活动")
 
-    assert "03-新活动" in await catalog.activities("惠民社区保障资金项目")
+    assert "03-新活动" in await catalog.activities("A社区保障资金项目")
 
 
 @run_async
@@ -185,7 +185,7 @@ async def test_refresh_action_forces_refetch(tmp_path: Path) -> None:
     sw = MutableSw()
     store = SessionStore(str(tmp_path / "state.json"))
     handler = build_action_handler(sessions=store, catalog=Catalog(sw))
-    store.set_project("feishu", "oc_1", "惠民社区保障资金项目")
+    store.set_project("feishu", "oc_1", "A社区保障资金项目")
 
     await handler(_event("menu"))  # 先让清单进缓存
     sw.acts.append("03-新活动")
@@ -199,7 +199,7 @@ async def test_refresh_action_forces_refetch(tmp_path: Path) -> None:
 def test_selection_card_only_uses_supported_tags() -> None:
     card = cards.selection_card(
         projects=PROJECTS,
-        activities=ACTIVITIES["惠民社区保障资金项目"],
+        activities=ACTIVITIES["A社区保障资金项目"],
         project=PROJECTS[0],
     )
 
@@ -218,7 +218,7 @@ async def test_shared_kb_excluded_from_catalog_and_session(tmp_path: Path) -> No
             self.activity_calls: list[str] = []
 
         async def projects(self) -> list[str]:
-            return ["惠民社区保障资金项目", "共享参考资料"]
+            return ["A社区保障资金项目", "共享参考资料"]
 
         async def activities(self, project: str) -> list[str]:
             self.activity_calls.append(project)
@@ -226,7 +226,7 @@ async def test_shared_kb_excluded_from_catalog_and_session(tmp_path: Path) -> No
 
     cli = _ClientWithShared()
     catalog = Catalog(cli)
-    assert await catalog.projects() == ["惠民社区保障资金项目"]
+    assert await catalog.projects() == ["A社区保障资金项目"]
     assert await catalog.activities("共享参考资料") == []
     assert cli.activity_calls == []
 

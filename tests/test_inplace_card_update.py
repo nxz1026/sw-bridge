@@ -37,7 +37,7 @@ class _FakeCatalog:
         self.client = self
 
     async def projects(self, *, refresh: bool = False):
-        return ["惠民"]
+        return ["A社区"]
 
     async def activities(self, project: str | None, *, refresh: bool = False):
         return ["重阳茶话会"]
@@ -86,7 +86,7 @@ def test_feishu_adapter_send_card_and_patch_file_cleanup():
 
 def test_action_generate_brief_updates_card_in_place(tmp_path):
     sessions = SessionStore(str(tmp_path / "sessions.json"))
-    sessions.set_project("feishu", "oc_1", "惠民")
+    sessions.set_project("feishu", "oc_1", "A社区")
     sessions.set_activity("feishu", "oc_1", "重阳茶话会")
 
     updated = []
@@ -128,7 +128,7 @@ def test_action_generate_brief_updates_card_in_place(tmp_path):
 
 def test_action_generate_brief_falls_back_to_notify_without_message_id(tmp_path):
     sessions = SessionStore(str(tmp_path / "sessions.json"))
-    sessions.set_project("feishu", "oc_1", "惠民")
+    sessions.set_project("feishu", "oc_1", "A社区")
     sessions.set_activity("feishu", "oc_1", "重阳茶话会")
 
     updated = []
@@ -182,13 +182,13 @@ def test_debounce_passes_pending_message_id_to_trigger_brief():
         debounce_seconds=0.01,
         notify=fake_notify,
         trigger_brief=fake_trigger,
-        pending_brief_after_photos={("feishu", "oc_1"): ("惠民", "重阳茶话会")},
+        pending_brief_after_photos={("feishu", "oc_1"): ("A社区", "重阳茶话会")},
     )
     msg = InboundMessage(
         adapter="feishu", chat_id="oc_1", chat_type="p2p", sender_id="ou_1", message_id="m1", text=""
     )
     buf.photo_batches[("feishu", "oc_1")] = {
-        "project": "惠民", "activity": "重阳茶话会",
+        "project": "A社区", "activity": "重阳茶话会",
         "saved": 1, "skipped": 0, "failed": 0,
         "activity_photos": 1, "material_photos": 0, "invoices": 0,
         "files_detail": [], "task": None,
@@ -200,4 +200,4 @@ def test_debounce_passes_pending_message_id_to_trigger_brief():
 
     _run(scenario())
     assert len(sent) == 2
-    assert captured_kwargs == [("惠民", "重阳茶话会", "om_deb_2")]
+    assert captured_kwargs == [("A社区", "重阳茶话会", "om_deb_2")]

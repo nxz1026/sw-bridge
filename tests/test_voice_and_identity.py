@@ -128,8 +128,8 @@ def test_catalog_and_handlers_isolate_by_user_and_prompt_bind(tmp_path):
             if oid == "ou_unbound":
                 raise SwApiError("FORBIDDEN", "该飞书账号尚未绑定工作台用户", status_code=403)
             if oid == "ou_alice":
-                return ["惠民项目"]
-            return ["惠民项目", "花都项目"]
+                return ["A社区项目"]
+            return ["A社区项目", "B社区项目"]
 
         async def activities(self, project: str):
             return [f"{project}-活动1"]
@@ -146,14 +146,14 @@ def test_catalog_and_handlers_isolate_by_user_and_prompt_bind(tmp_path):
         sessions=sessions, ocr=None, uploader=None, catalog=catalog, pass_user_identity=True
     )
 
-    # Alice only sees 惠民项目
+    # Alice only sees A社区项目
     reply_alice = asyncio.run(on_msg(InboundMessage(
         adapter="feishu", chat_id="c1", chat_type="p2p",
         sender_id="ou_alice", message_id="m1", text="选择",
     )))
     assert reply_alice is not None
-    assert "惠民项目" in json.dumps(reply_alice.card, ensure_ascii=False)
-    assert "花都项目" not in json.dumps(reply_alice.card, ensure_ascii=False)
+    assert "A社区项目" in json.dumps(reply_alice.card, ensure_ascii=False)
+    assert "B社区项目" not in json.dumps(reply_alice.card, ensure_ascii=False)
 
     # Bob sees both
     reply_bob = asyncio.run(on_msg(InboundMessage(
@@ -161,7 +161,7 @@ def test_catalog_and_handlers_isolate_by_user_and_prompt_bind(tmp_path):
         sender_id="ou_bob", message_id="m2", text="选择",
     )))
     assert reply_bob is not None
-    assert "花都项目" in json.dumps(reply_bob.card, ensure_ascii=False)
+    assert "B社区项目" in json.dumps(reply_bob.card, ensure_ascii=False)
 
     # Unbound user gets bind prompt card on action
     reply_unbound = asyncio.run(on_action(ActionEvent(

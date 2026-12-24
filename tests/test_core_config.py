@@ -62,7 +62,7 @@ def test_toml_values_are_loaded(tmp_path: Path) -> None:
         """
 [core]
 state_path = "~/state.json"
-default_project = "惠民项目"
+default_project = "A社区项目"
 default_activity = "走访"
 log_level = "debug"
 
@@ -92,7 +92,7 @@ enabled = true
 
     cfg = load(str(path))
 
-    assert cfg.core.default_project == "惠民项目"
+    assert cfg.core.default_project == "A社区项目"
     assert cfg.core.default_activity == "走访"
     assert cfg.core.log_level == "DEBUG"
     assert not cfg.core.state_path.startswith("~")

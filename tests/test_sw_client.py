@@ -67,7 +67,7 @@ def test_upload_project_file_url_and_fields(tmp_path: Path) -> None:
         )
 
     result, request = _run_with_transport(
-        handler, lambda client: client.upload_project_file("惠民项目", str(source))
+        handler, lambda client: client.upload_project_file("A社区项目", str(source))
     )
 
     assert result["path"] == "报告/结项报告-2026.docx"
@@ -77,7 +77,7 @@ def test_upload_project_file_url_and_fields(tmp_path: Path) -> None:
 
     fields = _parse_multipart(request)
     assert list(fields) == ["project", "file"]
-    assert fields["project"] == ["惠民项目".encode()]
+    assert fields["project"] == ["A社区项目".encode()]
     assert fields["file"] == [b"project-report"]
 
     disposition = request.content.decode("utf-8", "replace")
@@ -93,7 +93,7 @@ def test_upload_activity_file_encodes_chinese_name(tmp_path: Path) -> None:
 
     _, request = _run_with_transport(
         handler,
-        lambda client: client.upload_activity_file("惠民", "端午活动", str(source)),
+        lambda client: client.upload_activity_file("A社区", "端午活动", str(source)),
     )
 
     assert request.method == "POST"
@@ -102,7 +102,7 @@ def test_upload_activity_file_encodes_chinese_name(tmp_path: Path) -> None:
         == "/api/projects/%E6%83%A0%E6%B0%91/activities/%E7%AB%AF%E5%8D%88%E6%B4%BB%E5%8A%A8/upload"
     )
     assert "%E6%83%A0" in str(request.url)
-    assert request.url.path == "/api/projects/惠民/activities/端午活动/upload"
+    assert request.url.path == "/api/projects/A社区/activities/端午活动/upload"
 
 
 def test_upload_activity_file_passes_sub(tmp_path: Path) -> None:
@@ -115,7 +115,7 @@ def test_upload_activity_file_passes_sub(tmp_path: Path) -> None:
     _, request = _run_with_transport(
         handler,
         lambda client: client.upload_activity_file(
-            "惠民", "端午活动", str(source), sub="照片"
+            "A社区", "端午活动", str(source), sub="照片"
         ),
     )
 
@@ -134,7 +134,7 @@ def test_upload_activity_file_default_sub_is_empty(tmp_path: Path) -> None:
 
     _, request = _run_with_transport(
         handler,
-        lambda client: client.upload_activity_file("惠民", "端午活动", str(source)),
+        lambda client: client.upload_activity_file("A社区", "端午活动", str(source)),
     )
 
     assert _parse_multipart(request)["sub"] == [b""]
@@ -159,7 +159,7 @@ def test_upload_project_file_409_raises_sw_api_error(tmp_path: Path) -> None:
 
     with pytest.raises(SwApiError) as excinfo:
         _run_with_transport(
-            handler, lambda client: client.upload_project_file("惠民项目", str(source))
+            handler, lambda client: client.upload_project_file("A社区项目", str(source))
         )
 
     error = excinfo.value
@@ -179,7 +179,7 @@ def test_upload_activity_file_409_raises_sw_api_error(tmp_path: Path) -> None:
     with pytest.raises(SwApiError) as excinfo:
         _run_with_transport(
             handler,
-            lambda client: client.upload_activity_file("惠民", "端午活动", str(source)),
+            lambda client: client.upload_activity_file("A社区", "端午活动", str(source)),
         )
 
     error = excinfo.value
@@ -195,7 +195,7 @@ def test_upload_project_file_missing_file(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         _run_with_transport(
-            handler, lambda client: client.upload_project_file("惠民项目", str(missing))
+            handler, lambda client: client.upload_project_file("A社区项目", str(missing))
         )
 
 
@@ -209,6 +209,6 @@ def test_upload_activity_file_missing_file(tmp_path: Path) -> None:
         _run_with_transport(
             handler,
             lambda client: client.upload_activity_file(
-                "惠民", "端午活动", str(missing)
+                "A社区", "端午活动", str(missing)
             ),
         )
