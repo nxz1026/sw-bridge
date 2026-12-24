@@ -524,7 +524,7 @@ async def test_handler_unknown_text_returns_help_card(tmp_path: Path) -> None:
 
     assert reply is not None
     assert reply.card is not None
-    assert "帮助" in json.dumps(reply.card, ensure_ascii=False)
+    assert "指令速查" in json.dumps(reply.card, ensure_ascii=False)
 
 
 class _DupUploader:

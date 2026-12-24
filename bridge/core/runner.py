@@ -456,9 +456,9 @@ async def _handle_field_note(
         return Reply(
             "还没选好项目和活动，无法记录现场速记。请先发「选择」选定活动。",
             card=cards.problem_card(
-                title="还不能记速记",
-                message="现场速记需要同时选定项目和活动。",
-                hint="发送 `选择` 或 `项目 <名称>`、`活动 <名称>` 后再试。",
+                title="先选活动",
+                message="记速记需要先选定项目和活动。",
+                show_menu=True,
             ),
         )
     clean = (text or "").strip()
@@ -524,9 +524,9 @@ async def _handle_gen_brief(
         return Reply(
             "还没选好项目和活动，无法生成简报。请先发「选择」选定活动。",
             card=cards.problem_card(
-                title="还不能生成简报",
-                message="生成简报需要同时选定项目和活动。",
-                hint="发送 `选择` 选定项目和活动后再试。",
+                title="先选活动",
+                message="生成简报需要先选定项目和活动。",
+                show_menu=True,
             ),
         )
     if dry_run:
@@ -559,9 +559,9 @@ async def _handle_check_missing(
         return Reply(
             "还没选好项目和活动，无法核对缺件。请先发「选择」选定活动。",
             card=cards.problem_card(
-                title="还不能查缺件",
-                message="核对活动缺件需要先选定项目和活动。",
-                hint="发送 `选择` 点选项目和活动后再试。",
+                title="先选活动",
+                message="查缺件需要先选定项目和活动。",
+                show_menu=True,
             ),
         )
     if dry_run:
@@ -585,9 +585,9 @@ async def _handle_submit_review(
         return Reply(
             "还没选好项目和活动，无法提交督导审阅。请先发「选择」选定活动。",
             card=cards.problem_card(
-                title="还不能提交审阅",
-                message="提交督导审阅需要先选定项目和活动。",
-                hint="发送 `选择` 点选项目和活动后再试。",
+                title="先选活动",
+                message="提交审阅需要先选定项目和活动。",
+                show_menu=True,
             ),
         )
     if dry_run:
@@ -626,9 +626,9 @@ async def _handle_media(
                     Reply(
                         "还没选好项目和活动，语音速记无法归档。\n\n" + commands.render_status(session),
                         card=cards.problem_card(
-                            title="还不能记语音速记",
-                            message="语音速记需要项目和活动都选好才会入库。",
-                            hint="发送 `选择` 选定后再发语音。",
+                            title="先选活动",
+                            message="语音速记需要先选定项目和活动。",
+                            show_menu=True,
                         ),
                     )
                 )

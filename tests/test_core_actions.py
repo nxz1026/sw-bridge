@@ -137,7 +137,7 @@ async def test_menu_action_returns_selection_card(tmp_path: Path) -> None:
 
     assert reply is not None and reply.card is not None
     body = json.dumps(reply.card, ensure_ascii=False)
-    assert "选择项目" in body and "选择活动" in body
+    assert "选项目" in body and "选活动" in body
 
 
 @run_async

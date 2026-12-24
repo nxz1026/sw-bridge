@@ -228,7 +228,7 @@ def test_stash_first_4h_stale_debounce_and_auto_field_note(tmp_path: Path):
         await asyncio.sleep(0.12)
         assert len(pushed) == 1
         assert pushed[0][2].card["header"]["title"]["content"] == "素材已收录"
-        assert "活动照 **3** 张" in pushed[0][2].card["body"]["elements"][0]["content"]
+        assert "活动照 **3**" in pushed[0][2].card["body"]["elements"][1]["content"]
 
         # 5. 模拟会话超过 4 小时过期 → 再发图先暂存防传串
         sessions.get("feishu", "oc_2").updated_at = time.time() - 5 * 3600

@@ -97,7 +97,72 @@ def test_answer_and_usage_cards() -> None:
 def test_problem_error_help_cards() -> None:
     for card in (
         cards.problem_card(title="还不能入库", message="缺活动", hint="发送 `活动 X`"),
+        cards.problem_card(title="先选活动", message="缺活动", show_menu=True),
         cards.error_card(message="SwApiError: 409"),
         cards.help_card(),
     ):
         _assert_card(card)
+
+
+def test_mobile_first_layout_constraints() -> None:
+    """守卫手机端体验：禁止 >2 列并排、并排按钮文字 ≤5 字、标题简短。"""
+    sample_cards = [
+        cards.quick_help_card(),
+        cards.quick_help_card(project="惠民社区保障资金项目", activity="01-义诊活动"),
+        cards.usage_card("三步上手"),
+        cards.help_card(),
+        cards.status_card(project=None, activity=None),
+        cards.status_card(project="惠民社区保障资金项目", activity="01-义诊活动"),
+        cards.selection_card(
+            projects=["惠民社区保障资金项目", "花都社区保障资金项目"],
+            activities=["01-义诊活动", "02-走访调研"],
+            project="惠民社区保障资金项目",
+            activity="01-义诊活动",
+            show_public_kb=True,
+        ),
+        cards.upload_card(
+            ok=True, media_kind="image", file_name="a.jpg", renamed="2026-12-24_义诊.jpg",
+            project="惠民社区保障资金项目", activity="01-义诊活动", path="11-活动照片资料/001.jpg",
+        ),
+        cards.batch_photo_card(
+            project="惠民社区保障资金项目", activity="01-义诊活动",
+            saved=3, activity_photos=2, material_photos=1, files_detail=["a.jpg"],
+        ),
+        cards.field_note_card(project="惠民", activity="01-义诊", text="来了28位老人"),
+        cards.brief_card(
+            project="惠民", activity="01-义诊",
+            result={"images": 4, "self_check": {"score": 90}, "preview": "顺利开展"},
+        ),
+        cards.missing_card(
+            project="惠民", activity="01-义诊",
+            check_result={"items": [{"id": "01", "name": "方案", "status": "ok"},
+                                    {"id": "03", "name": "签到表", "status": "missing"}]},
+        ),
+        cards.workflow_card(
+            project="惠民", activity="01-义诊",
+            workflow={"status": "submitted"},
+            precheck={"verdict": "ready", "issues": []},
+        ),
+        cards.voice_plan_card(
+            project="惠民", activity="01-义诊",
+            lines=["已记速记"], transcript="原文",
+            confirm_submit_review=True, show_menu_button=True,
+        ),
+        cards.bind_prompt_card(bind_token="tok"),
+        cards.problem_card(title="先选活动", message="请先选定项目和活动", show_menu=True),
+        cards.error_card(message="boom"),
+        cards.answer_card(title="库内问答", text="缺 2 项"),
+    ]
+    for c in sample_cards:
+        _assert_card(c)
+        title = c["header"]["title"]["content"]
+        assert len(title) <= 10, f"标题过长易换行：{title!r}"
+        for node in _walk(c["body"]["elements"]):
+            if node.get("tag") == "column_set":
+                cols = node.get("columns") or []
+                assert len(cols) <= 2, f"手机端禁止 >2 列：{len(cols)} ({title})"
+                for col in cols:
+                    for el in col.get("elements") or []:
+                        if el.get("tag") == "button":
+                            label = el["text"]["content"]
+                            assert len(label) <= 5, f"并排按钮过长易截断：{label!r} ({title})"
