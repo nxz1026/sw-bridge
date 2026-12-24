@@ -44,7 +44,7 @@ function New-TextImage {
 }
 
 New-TextImage (Join-Path $OutDir "01_WIN_E2E_活动现场照.png") @(
-    "惠民社区 居民议事会活动现场",
+    "A社区 居民议事会活动现场",
     "时间：2026年12月14日",
     "参与居民合影与现场交流",
     "标记：WIN_E2E_ACTIVITY"
@@ -62,10 +62,10 @@ New-TextImage (Join-Path $OutDir "03_WIN_E2E_电子发票.png") @(
     "开票日期：2026年12月14日 WIN_E2E"
 )
 @"
-惠民社区活动签到表（WIN_E2E 自动测试文件，测试后可删除）
-1. 张阿姨 - 已签到
-2. 李大爷 - 已签到
-3. 王师傅 - 已签到
+A社区活动签到表（WIN_E2E 自动测试文件，测试后可删除）
+1. 居民A - 已签到
+2. 居民B - 已签到
+3. 居民C - 已签到
 "@ | Set-Content -Path (Join-Path $OutDir "04_WIN_E2E_活动签到表.txt") -Encoding UTF8
 
 Get-ChildItem $OutDir | Select-Object Name, Length
@@ -86,7 +86,7 @@ Get-ChildItem $OutDir | Select-Object Name, Length
 
 ### Case 2：卡片点选项目与活动（JSON 2.0 交互）
 - **操作**：点击 Case 1 卡片上的 **「选择项目 / 活动」** 按钮（若没找到按钮则直接发送 `选择`）。
-- **操作**：在卡片上点击项目按钮 **「惠民社区保障资金项目」**，待卡片刷新后，在「选择活动」下拉框中选择 **「11-共治行动-第一期」**。
+- **操作**：在卡片上点击项目按钮 **「A社区保障资金项目」**，待卡片刷新后，在「选择活动」下拉框中选择 **「11-共治行动-第一期」**。
 - **验收标准**：
   - [ ] 卡片原地刷新（无报错提示），顶部徽章变为绿色 **「采集中」**；
   - [ ] 显示 **「✨ 生成简报」「📋 查缺件」「📤 提交审阅」** 三个按钮（切勿点「提交审阅」）；
@@ -124,9 +124,9 @@ Get-ChildItem $OutDir | Select-Object Name, Length
   - [ ] 点击 **「展开查看全部 15 项核对明细」** 折叠面板可正常展开。
 
 ### Case 7：跨活动库内问答（手机一屏精简 RAG）
-- **操作**：输入并发送 `惠民项目哪个活动缺得最多？`
+- **操作**：输入并发送 `A社区项目哪个活动缺得最多？`
 - **验收标准**：
-  - [ ] 收到蓝色卡片 **「惠民 · 库内问答」**；
+  - [ ] 收到蓝色卡片 **「A社区 · 库内问答」**；
   - [ ] 结论先行、分条精简（一屏可读），无乱码或报错。
 
 ### Case 8（可选，仅在飞书后台已开通 `speech_to_text:speech` 时测）：语音转文字速记
@@ -165,6 +165,6 @@ Get-ChildItem $OutDir | Select-Object Name, Length
 ## 附：测试完成后清理（由服务器维护者执行）
 
 ```bash
-ACT_DIR="/srv/social-work/projects/惠民社区保障资金项目/活动/11-共治行动-第一期"
+ACT_DIR="/srv/social-work/projects/A社区保障资金项目/活动/11-共治行动-第一期"
 find "$ACT_DIR" -type f \( -name "*WIN_E2E*" -o -name "*2026-12-14_*活动现场*" -o -name "*2026-12-14_*物资*" -o -name "*2026-12-14_*发票*" \) -print -delete
 ```
