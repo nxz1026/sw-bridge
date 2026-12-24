@@ -270,7 +270,6 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
         await notify(adapter_name, chat_id, Reply(f"暂存素材已全部归档至 {project}/{activity}", card=card))
 
     catalog = Catalog(_uploader(cfg))
-    asker = _make_asker(cfg)
     handler = _make_handler(
         cfg, sessions, adapters, dry_run=dry_run, catalog=catalog, asker=asker,
         inbox=inbox, notify=notify, update_card=update_card_msg,
