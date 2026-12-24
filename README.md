@@ -30,8 +30,10 @@ bridge/
     actions.py         卡片回调（选项目/活动、刷新、生成简报、查缺件、提交审阅）
     card_ui.py         飞书卡片 JSON 2.0 移动端优先设计原语与卡片壳
     cards_guide.py     引导、状态、选择、问答、绑定、问题与错误卡片
+    cards_people.py    人员通讯录详情、列表/待跟进、速录确认卡片
     cards_workflow.py  入库、多图汇总、速记、简报、缺件、审阅与语音卡片
     cards.py           卡片统一重导出门面（向后兼容入口）
+    text_router.py     声明式 7 步顺序文本路由管线（从 runner.py 抽离）
     debounce.py        多图 3 秒防抖缓冲（连发合并成一张汇总卡片）
     pipeline.py        图片流（OCR→改名→三分流）、文件流（智能归目录）、公众号链接入库
     runner.py          建 handler（3 秒多图防抖、免前缀现场模式、极简 3 行兜底卡）、退避重启
@@ -50,7 +52,7 @@ config/
   bridge.env         只放 token（gitignore）
 deploy/systemd/      systemd 单元
 docs/                 方案、v2 重塑方案与实施记录、机器人接口
-tests/                227 条，全部离线（含移动端卡片布局守卫）
+tests/                229 条，全部离线（含移动端卡片布局守卫）
 ```
 
 **为什么这样切**：新增一种 IM 时只写 `adapters/xxx.py`（实现 `start/stop/send_text/send_markdown/download`），OCR、改名、入库、会话上下文、重启退避全部复用。反过来，改业务只动 `core/`，不用碰任何 IM SDK。
