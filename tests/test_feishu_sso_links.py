@@ -26,12 +26,13 @@ def test_act_url_with_and_without_login_token():
 
 def test_brief_and_workflow_cards_attach_login_token():
     bc = cards.brief_card(project="惠民", activity="重阳", result={"images": 2}, login_token="tk_1")
-    btn = bc["body"]["elements"][-1]["columns"][0]["elements"][0]
-    assert "feishu_login=tk_1" in btn["behaviors"][0]["default_url"]
+    el = bc["body"]["elements"][-1]; btn = el["columns"][0]["elements"][0] if "columns" in el else el
+    from urllib.parse import unquote
+    assert "feishu_login=tk_1" in unquote(btn["behaviors"][0]["default_url"])
 
     wc = cards.workflow_card(project="惠民", activity="重阳", workflow={"status": "submitted"}, login_token="tk_2")
     wbtn = wc["body"]["elements"][-1]
-    assert "feishu_login=tk_2" in wbtn["behaviors"][0]["default_url"]
+    assert "feishu_login=tk_2" in unquote(wbtn["behaviors"][0]["default_url"])
 
 
 def test_submit_review_action_attaches_ticket_and_degrades_gracefully(tmp_path):
@@ -75,11 +76,12 @@ def test_submit_review_action_attaches_ticket_and_degrades_gracefully(tmp_path):
     )
     rep_ok = _run(h_ok(ev))
     url_ok = rep_ok.card["body"]["elements"][-1]["behaviors"][0]["default_url"]
-    assert "feishu_login=sso_tok_99" in url_ok
+    from urllib.parse import unquote; assert "feishu_login=sso_tok_99" in unquote(url_ok)
 
     h_fail = build_action_handler(
         sessions=sessions, catalog=_FakeCatalog(), uploader=_FakeUploader(fail_ticket=True), pass_user_identity=True
     )
     rep_fail = _run(h_fail(ev))
     url_fail = rep_fail.card["body"]["elements"][-1]["behaviors"][0]["default_url"]
-    assert "feishu_login=" not in url_fail
+    from urllib.parse import unquote
+    assert "feishu_login=" not in unquote(url_fail)

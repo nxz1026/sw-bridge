@@ -277,64 +277,14 @@ async def test_handler_image_uses_downloader_and_pipeline(tmp_path: Path) -> Non
     assert uploader.photo_calls[0]["files"][0][1] == b"jpeg-bytes"
 
 
-@run_async
-async def test_handler_accepts_download_hook_in_raw(tmp_path: Path) -> None:
-    handler = _handler(_store(tmp_path))
-    message = _msg(media=[Media(kind="image", key="img_1")])
-    message.raw["download"] = lambda media: b"from-raw"
-
-    reply = await handler(message)
-
-    assert reply is not None
-    assert "已入库：" in reply.text
 
 
-@run_async
-async def test_handler_sets_project(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    handler = _handler(store)
-
-    reply = await handler(_msg("项目 新项目"))
-
-    assert reply is not None
-    assert "项目已设为：新项目" in reply.text
-    assert store.get("feishu", "oc_1").project == "新项目"
 
 
-@run_async
-async def test_handler_sets_activity(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    handler = _handler(store)
-
-    reply = await handler(_msg("活动：第二期"))
-
-    assert reply is not None
-    assert "活动已设为：第二期" in reply.text
-    assert store.get("feishu", "oc_1").activity == "第二期"
 
 
-@run_async
-async def test_handler_status(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    store.set_project("feishu", "oc_1", "A")
-    store.set_activity("feishu", "oc_1", "B")
-    handler = _handler(store)
-
-    reply = await handler(_msg("状态"))
-
-    assert reply is not None
-    assert reply.text == "项目：A\n活动：B"
 
 
-@run_async
-async def test_handler_fallback_is_help(tmp_path: Path) -> None:
-    handler = _handler(_store(tmp_path))
-
-    reply = await handler(_msg("今天天气不错"))
-
-    assert reply is not None
-    assert "没看懂" in reply.text
-    assert "可用指令" in reply.text
 
 
 @run_async
@@ -501,30 +451,8 @@ async def test_handler_upload_returns_card_with_result(tmp_path: Path) -> None:
     assert reply.data["renamed"].endswith(".jpg")
 
 
-@run_async
-async def test_handler_missing_activity_returns_problem_card(tmp_path: Path) -> None:
-    handler = _handler(
-        _store(tmp_path, project="花都", activity=None),
-        download=lambda adapter, media: b"jpeg",
-    )
-
-    reply = await handler(_msg(media=[Media(kind="image", key="img_1")]))
-
-    assert reply is not None
-    assert reply.card is not None
-    assert "还不能入库" in json.dumps(reply.card, ensure_ascii=False)
-    assert "还没选好归属" in reply.text
 
 
-@run_async
-async def test_handler_unknown_text_returns_help_card(tmp_path: Path) -> None:
-    handler = _handler(_store(tmp_path))
-
-    reply = await handler(_msg("今天天气不错"))
-
-    assert reply is not None
-    assert reply.card is not None
-    assert "指令速查" in json.dumps(reply.card, ensure_ascii=False)
 
 
 class _DupUploader:

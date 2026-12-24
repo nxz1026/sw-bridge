@@ -644,6 +644,30 @@ class SocialWorkClient:
             feishu_open_id=feishu_open_id,
         )
 
+    async def copilot_chat(
+        self,
+        message: str,
+        *,
+        session_id: str | None = None,
+        active_project: str | None = None,
+        active_activity: str | None = None,
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """统一转发自由文本/语音转写文字到主服务端 Copilot（非流式 JSON）。"""
+        body: dict[str, Any] = {"message": str(message or "").strip(), "stream": False}
+        if session_id:
+            body["session_id"] = session_id
+        if active_project is not None:
+            body["active_project"] = active_project
+        if active_activity is not None:
+            body["active_activity"] = active_activity
+        return await self._request(
+            "POST",
+            "/api/copilot/chat",
+            json=body,
+            feishu_open_id=feishu_open_id,
+        )
+
     async def upload_public_kb_bytes(
         self,
         filename: str,

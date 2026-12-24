@@ -2,7 +2,7 @@
 
 把社工工作台（social-worker）接到即时通讯工具：单聊发图片/文档 → 端侧 OCR 改名 → 写入社工 API；机器人往群里发通知。
 
-**可扩展多适配器结构**：当前仅保留已上线的飞书适配器（钉钉/企业微信占位代码已于 2026-12-24 清理，保留 `adapters/base.py` 扩展契约供未来接入新 IM）。问答默认优先调用 `social-worker` 服务端 `/api/sw/ask`（`kb-vector`），本机保留 `faster-whisper` 语音识别。
+**可扩展多适配器结构（v6 薄适配层）**：当前仅保留已上线的飞书适配器（钉钉/企业微信占位代码已清理，保留 `adapters/base.py` 扩展契约）。已移除桥接层内重复的“第二大脑”（本地 RAG/路由/意图解析/LLM 客户端），**所有自由文本与本机 `faster-whisper` 语音转写结果统一转发给 `social-worker` 服务端 `POST /api/copilot/chat`（`stream=false`）**。
 
 | 适配器 | 传输 | 状态 |
 |---|---|---|
@@ -14,15 +14,18 @@
 bridge/
   __main__.py        入口：run / notify / bind / config
   config.py          配置加载（toml + 环境变量覆盖），脱敏输出
-  core/              与 IM 无关的业务
+  asr.py             本机 faster-whisper 语音转写
+  ocr.py             端侧 OCR
+  sw_client.py       social-worker HTTP 薄客户端（含 copilot_chat 非流式转发）
+  core/              薄适配业务（无第二套大脑）
     models.py          Media / InboundMessage / Reply
     sessions.py        会话上下文（含 4 小时防传串超时）+ 读取断点
     inbox.py           先收后问暂存收件箱（未选活动/超时不拒收）
-    decision.py        决策路由 + 图片三分流（活动照/物资照/发票）+ 文档分流
-    voice_intent.py    语音多意图 LLM 分析器（目录校验 / 意图白名单 / 高风险二次确认）
-    voice_flow.py      语音编排流水线（STT → 分析 → 定位活动 / 速记 / 预约简报）
-    commands.py        项目 / 活动 / 状态 / 速记 / 生成简报 / 缺件 / 提交审阅 / 选择
-    people_cmd.py      人员通讯录指令（通讯录/查人、回访、新增人员预览确认与重复处理）
+    debounce.py        照片批次防抖
+    pipeline.py        图片三分流与文件入库流水线
+    runner.py          调度器：媒体入库 + 自由文本/语音直转 /api/copilot/chat
+    actions.py         卡片回调（选项目/选活动/查缺件/生成简报/审阅）
+    cards.py / card_ui.py  合并后的飞书卡片 2.0 构造器
     library.py         统计快照（项目/活动/材料齐备计数）
     rag.py             库内问答：检索证据 + 手机一屏精简 LLM 合成
     actions.py         卡片回调（选项目/活动、刷新、生成简报、查缺件、提交审阅）

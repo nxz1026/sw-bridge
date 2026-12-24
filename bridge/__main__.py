@@ -96,46 +96,6 @@ def build_adapters(cfg: Config, sessions: SessionStore, *, only: str | None = No
     return adapters
 
 
-def _make_asker(cfg: Config):
-    """组装库内问答：优先调用 social-worker 服务端 /api/sw/ask，本地快照与 LLM 作兜底。"""
-    from bridge.core.library import Library
-    from bridge.core.rag import Answerer, Retriever
-    from bridge.llm import LlmClient
-
-    sw = _uploader(cfg)
-    library = Library(
-        sw, cache_path=str(Path(cfg.core.state_path).expanduser().parent / "library.json")
-    )
-    llm = (
-        LlmClient(
-            base_url=cfg.llm.base_url,
-            model=cfg.llm.model,
-            api_key=cfg.llm.api_key,
-            temperature=cfg.llm.temperature,
-            max_tokens=cfg.llm.max_tokens,
-            timeout=cfg.llm.timeout,
-        )
-        if cfg.llm.api_key
-        else None
-    )
-    return Answerer(llm, Retriever(sw, library), sw_client=sw, prefer_remote=True)
-
-
-def _make_link_flow(cfg: Config, *, dry_run: bool = False):
-    """组装链接入库流水线。缺 API Key 时返回 None（功能关闭，链接回落帮助）。"""
-    from bridge.kb_client import KbIngestClient
-    from bridge.core.pipeline import LinkFlow
-
-    kb = KbIngestClient.from_config(cfg)
-    if kb is None:
-        logger.warning(
-            "未配置 sw.kb_api_key（或环境变量 SW_KB_API_KEY），"
-            "链接入库关闭——发链接会回落帮助卡片"
-        )
-        return None
-    return LinkFlow(kb_client=kb, dry_run=dry_run)
-
-
 def _make_handler(
     cfg: Config,
     sessions: SessionStore,
@@ -178,10 +138,6 @@ def _make_handler(
             raise RuntimeError(f"适配器 {adapter_name} 不支持语音识别")
         return await adapter.transcribe(audio_bytes)
 
-    from bridge.core.decision import DecisionRouter
-
-    decision_router = DecisionRouter(llm_client=getattr(asker, "llm", None))
-
     return build_handler(
         sessions=sessions,
         ocr=_ocr(),
@@ -192,14 +148,10 @@ def _make_handler(
         download=download,
         transcribe=transcribe,
         catalog=catalog,
-        asker=asker,
-        link_flow=_make_link_flow(cfg, dry_run=dry_run),
         inbox=inbox,
         photo_debounce_seconds=3.0 if not dry_run else 0.0,
         notify=notify,
         update_card=update_card,
-        auto_field_note=True,
-        decision_router=decision_router,
         pass_user_identity=cfg.sw.pass_user_identity,
     )
 
