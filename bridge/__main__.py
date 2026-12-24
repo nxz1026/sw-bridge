@@ -271,7 +271,7 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
 
     catalog = Catalog(_uploader(cfg))
     handler = _make_handler(
-        cfg, sessions, adapters, dry_run=dry_run, catalog=catalog, asker=asker,
+        cfg, sessions, adapters, dry_run=dry_run, catalog=catalog,
         inbox=inbox, notify=notify, update_card=update_card_msg,
     )
     on_action = build_action_handler(
