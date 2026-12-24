@@ -155,13 +155,12 @@ def status_card(
         body.append(_md(pending))
 
     elements = list(body)
-    btns: list[tuple[str, dict[str, Any], bool]] = [("选择项目 / 活动", {"act": "menu", "name": ""}, False)]
+    btns: list[tuple[str, dict[str, Any], bool]] = [("选活动", {"act": "menu", "name": ""}, not ready)]
     if ready:
-        btns.append(("✨ 生成简报草稿", {"act": "generate_brief", "name": ""}, True))
-    elements += _button_rows(btns)
+        btns.append(("生成简报", {"act": "generate_brief", "name": ""}, True))
+    elements += _button_rows(btns, per_row=2)
     return card(
-        title="社工工作台 · 当前归属",
-        subtitle="单聊上传 → OCR 改名 → 入库",
+        title="当前归属",
         body=elements,
         template=template,
         footer=footer,
@@ -210,7 +209,7 @@ def upload_card(
         body.append(_md(detail))
     # 入库卡上留一个入口：写完这批想换项目/活动时不用再记指令
     if ok:
-        body += _button_rows([("切换项目 / 活动", {"act": "menu", "name": ""}, False)])
+        body += _button_rows([("换活动", {"act": "menu", "name": ""}, False)], per_row=1)
 
     return card(title=title, subtitle=renamed or file_name, body=body, template=template)
 
@@ -238,19 +237,18 @@ def answer_card(
     """问答卡片：正文 markdown + 「切换项目/活动」入口。"""
     elements: list[Card] = [_md(text.strip() or "（空回答）")]
     rows = _button_rows(
-        [("切换项目 / 活动", {"act": "menu", "name": ""}, False)], per_row=1
+        [("换活动", {"act": "menu", "name": ""}, False)], per_row=1
     )
     elements += rows
     return card(title=title, body=elements, template=template, footer=footer)
 
 
 def usage_card(text: str) -> Card:
-    """上手说明卡：正文 + 「开始选择」入口。"""
-    rows = _button_rows([("开始选择项目 / 活动", {"act": "menu", "name": ""}, True)],
-                        per_row=1)
+    """上手说明卡：正文 + 「选活动」入口。"""
+    rows = _button_rows([("选活动", {"act": "menu", "name": ""}, True)], per_row=1)
     return card(
         title="怎么用",
-        subtitle="三步：选归属 → 传材 → 查进度",
+        subtitle="选归属 → 传材 → 查进度",
         body=[_md(text), *rows],
         template=GREEN,
     )
@@ -383,23 +381,23 @@ def selection_card(
     if project and activity:
         elements += _button_rows(
             [
-                ("✨ 生成简报", {"act": "generate_brief", "name": ""}, True),
-                ("📋 查缺件", {"act": "check_missing", "name": ""}, False),
-                ("📤 提交审阅", {"act": "submit_review", "name": ""}, False),
+                ("生成简报", {"act": "generate_brief", "name": ""}, True),
+                ("查缺件", {"act": "check_missing", "name": ""}, False),
+                ("提交审阅", {"act": "submit_review", "name": ""}, False),
             ],
-            per_row=3,
+            per_row=2,
         )
     if show_public_kb:
         elements += _button_rows(
-            [("📥 存入公共知识库", {"act": "ingest_public_kb", "name": ""}, False)],
+            [("存知识库", {"act": "ingest_public_kb", "name": ""}, False)],
             per_row=1,
         )
     elements.append(
         _collapsible(
-            "更多操作（刷新清单 / 绑定账号）",
+            "更多操作",
             [
-                *_button_rows([("刷新项目与活动清单", {"act": "refresh", "name": ""}, False)], per_row=1),
-                _url_button("绑定社工工作台账号", "https://shegong.me/app/#/settings/credentials", kind="default"),
+                *_button_rows([("刷新清单", {"act": "refresh", "name": ""}, False)], per_row=1),
+                _url_button("绑定账号", "https://shegong.me/app/#/settings/credentials", kind="default"),
             ],
             expanded=False,
         )
@@ -410,12 +408,12 @@ def selection_card(
 
     ready = bool(project and activity)
     return card(
-        title="选择项目和活动",
+        title="选项目和活动",
         body=elements,
-        subtitle="选定后直接发图、发语音或打字记录即可",
+        subtitle="选完直接发图、语音或文字",
         template=GREEN if ready else BLUE,
         tags=[("采集中", GREEN)] if ready else [("待选活动", ORANGE)],
-        footer=["换项目后请重新选活动；活动较多时可直接发「活动 名称」快速切换"],
+        footer=["换项目后请重选活动"],
     )
 
 
@@ -435,14 +433,14 @@ def field_note_card(
     ]
     body += _button_rows(
         [
-            ("✨ 生成简报草稿", {"act": "generate_brief", "name": ""}, True),
-            ("切换项目 / 活动", {"act": "menu", "name": ""}, False),
+            ("生成简报", {"act": "generate_brief", "name": ""}, True),
+            ("换活动", {"act": "menu", "name": ""}, False),
         ],
         per_row=2,
     )
     return card(
-        title="已记入一线现场速记",
-        subtitle="写简报时会优先把这条写进去",
+        title="已记速记",
+        subtitle="出简报时优先引用",
         body=body,
         template=GREEN,
     )
@@ -503,20 +501,20 @@ def brief_card(
                     "tag": "column",
                     "width": "weighted",
                     "weight": 1,
-                    "elements": [_url_button("打开工作台审阅", act_url, kind="primary")],
+                    "elements": [_url_button("去审阅", act_url, kind="primary")],
                 },
                 {
                     "tag": "column",
                     "width": "weighted",
                     "weight": 1,
-                    "elements": [_button("📤 提交督导审阅", value={"act": "submit_review", "name": ""}, kind="default")],
+                    "elements": [_button("提交审阅", value={"act": "submit_review", "name": ""}, kind="default")],
                 },
             ],
         }
     )
     return card(
-        title="带图简报草稿已就绪",
-        subtitle="已自动引用现场速记与配图",
+        title="简报已生成",
+        subtitle="已引用现场速记与配图",
         body=body,
         template=GREEN,
         tags=tags,
@@ -571,14 +569,14 @@ def batch_photo_card(
         )
     body += _button_rows(
         [
-            ("✨ 生成简报", {"act": "generate_brief", "name": ""}, True),
-            ("📋 查缺件", {"act": "check_missing", "name": ""}, False),
-            ("切换活动", {"act": "menu", "name": ""}, False),
+            ("生成简报", {"act": "generate_brief", "name": ""}, True),
+            ("查缺件", {"act": "check_missing", "name": ""}, False),
+            ("换活动", {"act": "menu", "name": ""}, False),
         ],
-        per_row=3,
+        per_row=2,
     )
     return card(
-        title="现场素材已收录",
+        title="素材已收录",
         body=body,
         template=GREEN if not failed else ORANGE,
         tags=[("已收录", GREEN if not failed else ORANGE)],
@@ -635,13 +633,13 @@ def missing_card(
 
     body += _button_rows(
         [
-            ("✨ 生成简报", {"act": "generate_brief", "name": ""}, bool(missing_items)),
-            ("📤 提交督导审阅", {"act": "submit_review", "name": ""}, not missing_items),
+            ("生成简报", {"act": "generate_brief", "name": ""}, bool(missing_items)),
+            ("提交审阅", {"act": "submit_review", "name": ""}, not missing_items),
         ],
         per_row=2,
     )
     return card(
-        title="活动材料缺件核对",
+        title="缺件核对",
         body=body,
         template=template,
         tags=tags,
@@ -682,12 +680,12 @@ def workflow_card(
                 expanded=True,
             )
         )
-    body.append(_url_button("前往工作台查看审阅进度", act_url, kind="primary"))
+    body.append(_url_button("查看进度", act_url, kind="primary"))
     return card(
-        title="已提交督导审阅" if ready_flag else "提交前发现待补项",
+        title="已提交审阅" if ready_flag else "待补齐后送审",
         body=body,
         template=GREEN if ready_flag else ORANGE,
-        tags=[("待督导审阅", GREEN)] if ready_flag else [("建议先补齐", ORANGE)],
+        tags=[("待审阅", GREEN)] if ready_flag else [("待补齐", ORANGE)],
     )
 
 
@@ -696,28 +694,28 @@ def quick_help_card(
     project: str | None = None,
     activity: str | None = None,
 ) -> Card:
-    """未命中意图时的极简 3 行使用说明卡（面向一线社工，不堆技术指令）。"""
+    """未命中意图时的极简使用说明卡（手机端友好：短标题、短文案、2–3 字按钮）。"""
     body: list[Card] = [
         _md(
-            "1. **传现场素材**：直接发照片、语音或文档（没选活动会自动暂存，点一下全归档）\n"
-            "2. **问进度查缺件**：直接问，如「还缺什么」「惠民还有几场未做」\n"
-            "3. **出简报送审**：点下方按钮或说「生成简报」「提交审阅」"
+            "· **发素材**：照片、语音、文档直接发\n"
+            "· **查进度**：直接问「还缺什么」\n"
+            "· **查人员**：发「查人 张三」"
         ),
         *_button_rows(
             [
-                ("选择项目 / 活动", {"act": "menu", "name": ""}, True),
-                ("📋 查当前活动缺件", {"act": "check_missing", "name": ""}, False),
+                ("选活动", {"act": "menu", "name": ""}, True),
+                ("查缺件", {"act": "check_missing", "name": ""}, False),
             ],
             per_row=2,
         ),
     ]
     subtitle = (
-        f"当前正在采集：{project} / {activity}"
+        f"{project} / {activity}"
         if (project and activity)
-        else "尚未选定活动，点下方按钮选一下即可"
+        else "先选活动，直接发素材"
     )
     return card(
-        title="我是社工现场助理，你可以直接这样用",
+        title="社工现场助理",
         subtitle=subtitle,
         body=body,
         template=BLUE,
@@ -737,15 +735,15 @@ def bind_prompt_card(
     else:
         url = f"{base}#/settings/credentials"
     body: list[Card] = [
-        _md("你的飞书账号尚未绑定社工工作台，绑定后才能按个人项目权限安全操作。"),
-        _url_button("前往工作台绑定飞书账号", url, kind="primary"),
+        _md("绑定后按个人权限操作。"),
+        _url_button("去绑定", url, kind="primary"),
     ]
     return card(
-        title="请先绑定社工工作台账号",
+        title="请先绑定账号",
         body=body,
         template=ORANGE,
         tags=[("待绑定", ORANGE)],
-        footer=["登录社工工作台后会自动完成飞书账号绑定"],
+        footer=["登录后自动完成绑定"],
     )
 
 
@@ -780,9 +778,9 @@ def voice_plan_card(
         )
     buttons: list[tuple[str, dict[str, Any], bool]] = []
     if confirm_submit_review:
-        buttons.append(("📤 确认提交督导审阅", {"act": "submit_review", "name": ""}, True))
+        buttons.append(("确认送审", {"act": "submit_review", "name": ""}, True))
     if show_menu_button:
-        buttons.append(("选择 / 切换活动", {"act": "menu", "name": ""}, False))
+        buttons.append(("换活动", {"act": "menu", "name": ""}, False))
     if buttons:
         body += _button_rows(buttons, per_row=2)
     return card(

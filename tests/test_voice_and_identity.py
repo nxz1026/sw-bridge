@@ -170,5 +170,5 @@ def test_catalog_and_handlers_isolate_by_user_and_prompt_bind(tmp_path):
     )))
     assert reply_unbound is not None
     card_json = json.dumps(reply_unbound.card, ensure_ascii=False)
-    assert "请先绑定社工工作台账号" in card_json
+    assert "请先绑定账号" in card_json
     assert "https://shegong.me/app/?feishu_bind=tok_ou_unbound#/settings/credentials" in card_json

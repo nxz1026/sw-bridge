@@ -101,7 +101,7 @@ def test_text_note_voice_note_and_brief_command(tmp_path: Path):
         # 1. 文字速记
         r1 = await handler(InboundMessage("feishu", "oc_1", "p2p", "ou_1", "m1", text="速记 清理占道电瓶车 18 辆"))
         assert r1 is not None and r1.card is not None
-        assert r1.card["header"]["title"]["content"] == "已记入一线现场速记"
+        assert r1.card["header"]["title"]["content"] == "已记速记"
         assert up.notes[0] == ("惠民社区保障资金项目", "11-共治行动-第一期", "清理占道电瓶车 18 辆", "feishu_text")
 
         # 2. 语音速记
@@ -114,7 +114,7 @@ def test_text_note_voice_note_and_brief_command(tmp_path: Path):
         # 3. 指令生成简报
         r3 = await handler(InboundMessage("feishu", "oc_1", "p2p", "ou_1", "m3", text="生成简报"))
         assert r3 is not None and r3.card is not None
-        assert r3.card["header"]["title"]["content"] == "带图简报草稿已就绪"
+        assert r3.card["header"]["title"]["content"] == "简报已生成"
         assert up.brief_calls == [("惠民社区保障资金项目", "11-共治行动-第一期", True)]
 
     asyncio.run(_run())
@@ -144,7 +144,7 @@ def test_action_generate_brief_pushes_done_card(tmp_path: Path):
         assert reply.card["header"]["title"]["content"] == "正在生成简报草稿…"
         await asyncio.sleep(0.05)
         assert len(pushed) == 1
-        assert pushed[0][2].card["header"]["title"]["content"] == "带图简报草稿已就绪"
+        assert pushed[0][2].card["header"]["title"]["content"] == "简报已生成"
 
     asyncio.run(_run())
 
@@ -227,7 +227,7 @@ def test_stash_first_4h_stale_debounce_and_auto_field_note(tmp_path: Path):
             assert r_img is None
         await asyncio.sleep(0.12)
         assert len(pushed) == 1
-        assert pushed[0][2].card["header"]["title"]["content"] == "现场素材已收录"
+        assert pushed[0][2].card["header"]["title"]["content"] == "素材已收录"
         assert "活动照 **3** 张" in pushed[0][2].card["body"]["elements"][0]["content"]
 
         # 5. 模拟会话超过 4 小时过期 → 再发图先暂存防传串
