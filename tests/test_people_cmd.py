@@ -155,6 +155,7 @@ async def test_search_no_hit_single_hit_and_multi_hit() -> None:
     }
     r1 = await cmd.try_handle(_msg("查人 王建国"), sess)
     assert r1 is not None
+    assert r1.card is not None and r1.card["header"]["title"]["content"] == "王建国"
     assert "王建国" in r1.text and "138****5678" in r1.text
     assert "特征：戴眼镜" in r1.text
     assert "下次跟进：2026-12-30" in r1.text

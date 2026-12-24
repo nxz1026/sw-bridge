@@ -41,12 +41,12 @@ def quick_help_card(
             "· **查人员**：发「查人 张三」"
         )
     )
-    body += _button_rows(
-        [
-            ("选活动", {"act": "menu", "name": ""}, True),
-            ("查缺件", {"act": "check_missing", "name": ""}, False),
+    body += _action_stack(
+        primary=_button("选活动", value={"act": "menu", "name": ""}, kind="primary"),
+        secondary=[
+            _button("查缺件", value={"act": "check_missing", "name": ""}),
+            _button("待跟进", value={"act": "people_due", "name": ""}),
         ],
-        per_row=2,
     )
     return card(
         title="社工助理",
@@ -128,6 +128,7 @@ def selection_card(
     activity: str | None = None,
     hint: str | None = None,
     show_public_kb: bool = False,
+    show_continue_last: bool = False,
 ) -> Card:
     """选项目与活动卡。
 
@@ -140,6 +141,10 @@ def selection_card(
     elements: list[Card] = []
     if hint:
         elements.append(_md(hint))
+    if show_continue_last and project and activity:
+        elements.append(_note([f"上次：{project} · {activity}"]))
+        elements.append(_button("继续上次", value={"act": "continue_last", "name": ""}, kind="primary"))
+        elements.append(_hr())
     if project or activity:
         elements.append(_ctx(project, activity))
 

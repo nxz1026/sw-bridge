@@ -29,6 +29,11 @@ from .cards_guide import (
     status_card,
     usage_card,
 )
+from .cards_people import (
+    people_list_card,
+    person_card,
+    person_confirm_card,
+)
 from .cards_workflow import (
     batch_photo_card,
     brief_card,
@@ -56,6 +61,9 @@ __all__ = [
     "field_note_card",
     "help_card",
     "missing_card",
+    "people_list_card",
+    "person_card",
+    "person_confirm_card",
     "problem_card",
     "quick_help_card",
     "selection_card",

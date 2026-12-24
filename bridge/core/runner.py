@@ -20,8 +20,9 @@ from .debounce import PhotoBatchBuffer
 from .inbox import PendingInbox, StashedItem
 from .models import InboundMessage, Media, Reply
 from .people_cmd import PeopleCommands
-from .pipeline import FileFlow, ImageFlow, LinkFlow, extract_wx_urls
+from .pipeline import FileFlow, ImageFlow, LinkFlow
 from .sessions import SessionStore
+from .text_router import route_text_message
 from .voice_flow import handle_voice_messages
 from .voice_intent import VoiceIntentAnalyzer
 
@@ -272,6 +273,7 @@ def build_handler(
                             activity=activity,
                             hint=reason,
                             show_public_kb=True,
+                            show_continue_last=bool(stale and project and activity),
                         ),
                         data={"ok": True, "kind": "stashed", "count": stashed_cnt},
                     )
@@ -303,145 +305,33 @@ def build_handler(
                     return None
                 return res
 
-            # 链接优先：文本里含公众号 URL 就走入库流水线（不依赖项目/活动）。
-            # 放在指令解析之前——「入库 https://mp.weixin.qq.com/s/xxx」这种
-            # 指令+链接混合也能命中；纯指令（项目/活动/状态/帮助）不含 URL，
-            # 不受影响。
-            if link_flow is not None:
-                urls = extract_wx_urls(msg.text or "")
-                if urls:
-                    return await link_flow.run(urls)
-
-            if people is not None and not dry_run:
-                people_reply = await people.try_handle(msg, session)
-                if people_reply is not None:
-                    sessions.touch(msg.adapter, msg.chat_id)
-                    return people_reply
-
-            command = commands.parse(msg.text or "")
-            if command is None:
-                if decision_router is not None:
-                    has_active = bool(project and activity and not stale)
-                    intent, _conf, _reason = await decision_router.route_intent(
-                        msg.text or "",
-                        has_active_session=has_active,
-                        project=project,
-                        activity=activity,
-                    )
-                    if intent == "check_missing":
-                        return await _handle_check_missing(
-                            uploader=uploader, project=project, activity=activity, dry_run=dry_run
-                        )
-                    if intent == "submit_review":
-                        return await _handle_submit_review(
-                            uploader=uploader, project=project, activity=activity, dry_run=dry_run
-                        )
-                    if intent == "gen_brief":
-                        return await _handle_gen_brief(
-                            uploader=uploader, project=project, activity=activity, dry_run=dry_run
-                        )
-                    if intent == "switch_activity":
-                        return await _menu_reply(session, msg, catalog)
-                    if intent == "query_kb" and asker is not None:
-                        if notify is not None:
-                            try:
-                                await notify(msg.adapter, msg.chat_id, Reply("正在翻台账核对，请稍等几秒…"))
-                            except Exception:
-                                pass
-                        return await _answer_reply(msg.text or "", project=project, asker=asker)
-                    if intent == "field_note" and has_active and auto_field_note:
-                        sessions.touch(msg.adapter, msg.chat_id)
-                        return await _handle_field_note(
-                            uploader=uploader,
-                            project=project,
-                            activity=activity,
-                            text=msg.text or "",
-                            source="feishu_text",
-                            dry_run=dry_run,
-                        )
-                    # 未命中任何明确意图或低置信：推极简 3 行使用说明卡（顺带告知当前已选活动）
-                    return Reply(
-                        "我是社工现场助理：直接发照片/语音自动归档，问进度查缺件，或点按钮生成简报与提交审阅。",
-                        card=cards.quick_help_card(
-                            project=project if not stale else None,
-                            activity=activity if not stale else None,
-                        ),
-                        data={"kind": "quick_help"},
-                    )
-
-                if asker is not None and looks_like_question(msg.text or ""):
-                    return await _answer_reply(
-                        msg.text or "", project=project, asker=asker
-                    )
-                # 现场免前缀自然模式：4 小时有效活动会话内，非问句普通文字自动记入现场速记
-                if auto_field_note and project and activity and not stale and (msg.text or "").strip():
-                    sessions.touch(msg.adapter, msg.chat_id)
-                    return await _handle_field_note(
-                        uploader=uploader,
-                        project=project,
-                        activity=activity,
-                        text=msg.text or "",
-                        source="feishu_text",
-                        dry_run=dry_run,
-                    )
-                return Reply(
-                    "没看懂这条消息。\n\n" + commands.render_help(),
-                    card=cards.help_card(),
-                )
-
-            if command.kind == "set_project":
-                session = sessions.set_project(
-                    msg.adapter, msg.chat_id, command.value or ""
-                )
-                return _status_reply(
-                    session, note=f"项目已设为：{command.value}"
-                )
-            if command.kind == "set_activity":
-                session = sessions.set_activity(
-                    msg.adapter, msg.chat_id, command.value or ""
-                )
-                return _status_reply(
-                    session, note=f"活动已设为：{command.value}"
-                )
-            if command.kind == "status":
-                return _status_reply(session)
-            if command.kind == "usage":
-                return Reply(commands.render_usage(), card=cards.usage_card(
-                    commands.render_usage()
-                ))
-            if command.kind == "menu":
-                return await _menu_reply(session, msg, catalog)
-            if command.kind == "note":
-                return await _handle_field_note(
-                    uploader=uploader,
-                    project=project,
-                    activity=activity,
-                    text=command.value or "",
-                    source="feishu_text",
-                    dry_run=dry_run,
-                )
-            if command.kind == "gen_brief":
-                return await _handle_gen_brief(
-                    uploader=uploader,
-                    project=project,
-                    activity=activity,
-                    dry_run=dry_run,
-                )
-            if command.kind == "check_missing":
-                return await _handle_check_missing(
-                    uploader=uploader,
-                    project=project,
-                    activity=activity,
-                    dry_run=dry_run,
-                )
-            if command.kind == "submit_review":
-                return await _handle_submit_review(
-                    uploader=uploader,
-                    project=project,
-                    activity=activity,
-                    dry_run=dry_run,
-                )
-            return Reply(commands.render_help(), card=cards.help_card())
+            return await route_text_message(
+                msg,
+                session=session,
+                sessions=sessions,
+                project=project,
+                activity=activity,
+                stale=stale,
+                uploader=uploader,
+                catalog=catalog,
+                asker=asker,
+                link_flow=link_flow,
+                people=people,
+                decision_router=decision_router,
+                notify=notify,
+                auto_field_note=auto_field_note,
+                dry_run=dry_run,
+                handlers={
+                    "status": _status_reply,
+                    "menu": _menu_reply,
+                    "field_note": _handle_field_note,
+                    "gen_brief": _handle_gen_brief,
+                    "check_missing": _handle_check_missing,
+                    "submit_review": _handle_submit_review,
+                    "answer": _answer_reply,
+                },
+                is_question=looks_like_question,
+            )
 
     return handle
 

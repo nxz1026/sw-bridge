@@ -537,6 +537,22 @@ class SocialWorkClient:
             json={"content": content, "source": source},
         )
 
+    async def people_due(self, *, limit: int = 10) -> dict[str, Any]:
+        return await self._request(
+            "GET",
+            "/api/people",
+            params={"follow_due": "true", "status": "active", "sort": "follow", "limit": limit},
+        )
+
+    async def people_link_activity(
+        self, person_id: int, project: str, activity_dir: str, *, role: str = "participant"
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            f"/api/people/{int(person_id)}/activities",
+            json={"project": project, "activity_dir": activity_dir, "role": role},
+        )
+
     async def run_brief_async(
         self,
         project: str,

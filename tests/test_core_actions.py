@@ -237,3 +237,58 @@ async def test_shared_kb_excluded_from_catalog_and_session(tmp_path: Path) -> No
     assert reply is not None
     assert reply.data["project"] is None
     assert cli.activity_calls == []
+
+
+@run_async
+async def test_continue_last_and_people_actions(tmp_path: Path) -> None:
+    from bridge.core.inbox import PendingInbox, StashedItem
+
+    class _PeopleUploader:
+        def __init__(self) -> None:
+            self.linked: list[tuple[int, str, str]] = []
+
+        async def people_due(self, *, limit: int = 8) -> dict:
+            return {
+                "total": 1,
+                "items": [{"id": 12, "name": "王建国", "category_label": "居民",
+                           "address_building": "3栋502", "phone_masked": "138****5678"}],
+            }
+
+        async def people_link_activity(self, pid: int, project: str, activity_dir: str) -> dict:
+            self.linked.append((pid, project, activity_dir))
+            return {"ok": True}
+
+    store = SessionStore(str(tmp_path / "sessions.json"))
+    store.set_project("feishu", "oc_1", PROJECTS[0])
+    store.set_activity("feishu", "oc_1", ACTIVITIES[PROJECTS[0]][0])
+    inbox = PendingInbox()
+    inbox.stash("feishu", "oc_1", StashedItem(kind="image", data=b"img", name="a.jpg"))
+    flushed: list[tuple[str, str, int]] = []
+
+    async def _flush(_ad, _cid, p, a, items):
+        flushed.append((p, a, len(items)))
+
+    up = _PeopleUploader()
+    on_action = build_action_handler(
+        sessions=store,
+        catalog=Catalog(FakeSw()),
+        uploader=up,
+        inbox=inbox,
+        flush_inbox=_flush,
+    )
+
+    r_cont = await on_action(_event("continue_last"))
+    assert r_cont is not None and "已继续使用上次活动" in r_cont.text
+    await asyncio.sleep(0.02)
+    assert flushed == [(PROJECTS[0], ACTIVITIES[PROJECTS[0]][0], 1)]
+
+    r_due = await on_action(_event("people_due"))
+    assert r_due is not None and r_due.data["total"] == 1
+    assert r_due.card is not None and "王建国" in json.dumps(r_due.card, ensure_ascii=False)
+
+    r_link = await on_action(ActionEvent(
+        adapter="feishu", chat_id="oc_1", operator_id="u1",
+        message_id="m1", act="people_link_act", value="12",
+    ))
+    assert r_link is not None and r_link.data["kind"] == "people_linked"
+    assert up.linked == [(12, PROJECTS[0], ACTIVITIES[PROJECTS[0]][0])]

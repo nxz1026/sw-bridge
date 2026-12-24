@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..sw_client import SwApiError
+from . import cards
 from .models import InboundMessage, Reply
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,8 @@ class PeopleCommands:
 
         m = _SEARCH.match(text)
         if m:
-            return await self._search(m.group("q").strip())
+            can_link = bool(getattr(session, "project", None) and getattr(session, "activity", None))
+            return await self._search(m.group("q").strip(), can_link=can_link)
         m = _NOTE.match(text)
         if m:
             return await self._note(m.group("ref"), m.group("text").strip())
@@ -92,7 +94,7 @@ class PeopleCommands:
             self._pending.pop(k, None)
 
     # ---------------------------------------------------------------- 查人
-    async def _search(self, q: str) -> Reply:
+    async def _search(self, q: str, *, can_link: bool = False) -> Reply:
         try:
             r = await self.client.people_search(q, limit=MAX_LIST + 1)
         except SwApiError as exc:
@@ -101,18 +103,28 @@ class PeopleCommands:
         if not items:
             return Reply(f"通讯录里没有找到「{q}」。可以发「新增人员 姓名 楼栋 电话」录入。")
         if len(items) == 1:
-            return Reply(await self._detail_text(items[0]))
-        lines = [f"找到 {r.get('total', len(items))} 人（只显示前 {MAX_LIST} 个）："]
+            text, detail = await self._detail_bundle(items[0])
+            return Reply(text, card=cards.person_card(detail, can_link=can_link))
+        total = int(r.get("total", len(items)))
+        lines = [f"找到 {total} 人（只显示前 {MAX_LIST} 个）："]
         lines += [format_line(p) for p in items[:MAX_LIST]]
         lines.append("发「通讯录 姓名 楼栋」缩小范围，或用 #编号 回访。")
-        return Reply("\n".join(lines))
+        return Reply(
+            "\n".join(lines),
+            card=cards.people_list_card(
+                title="搜索结果",
+                items=items[:MAX_LIST],
+                total=total,
+                hint="发「通讯录 姓名 楼栋」缩小范围，或用 #编号 回访",
+            ),
+        )
 
-    async def _detail_text(self, brief: dict[str, Any]) -> str:
+    async def _detail_bundle(self, brief: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         text = format_line(brief)
         try:
             d = await self.client.people_detail(brief["id"])
         except SwApiError:
-            return text
+            return text, brief
         extra = []
         if d.get("traits"):
             extra.append(f"特征：{d['traits']}")
@@ -126,7 +138,7 @@ class PeopleCommands:
         acts = (d.get("activities") or [])[:3]
         if acts:
             extra.append("参加过：" + "、".join(a["activity_dir"] for a in acts))
-        return "\n".join([text] + extra)
+        return "\n".join([text] + extra), d
 
     # ---------------------------------------------------------------- 记互动
     async def _resolve(self, ref: str) -> tuple[dict[str, Any] | None, Reply | None]:
@@ -177,7 +189,10 @@ class PeopleCommands:
             lines.append(f"  标签：{'、'.join(parsed['tags'])}")
         lines.append(f"  归属项目：{project}")
         lines.append("回复「确认」保存，「取消」放弃（5 分钟内有效）。")
-        return Reply("\n".join(lines))
+        return Reply(
+            "\n".join(lines),
+            card=cards.person_confirm_card(parsed, project=project),
+        )
 
     async def _commit(self, key: tuple[str, str, str], pending: Pending, *, force: bool) -> Reply:
         try:
@@ -187,11 +202,20 @@ class PeopleCommands:
             if exc.status_code == 409 and payload.get("code") == "DUPLICATE":
                 pending.duplicate = True
                 pending.expires = time.time() + self.ttl
+                dups = list(payload.get("duplicates") or [])[:3]
                 lines = ["通讯录里可能已经有这个人了："]
-                lines += [format_line(d) for d in (payload.get("duplicates") or [])[:3]]
+                lines += [format_line(d) for d in dups]
                 lines.append("如果是同一个人，回「取消」，用「回访 #编号 …」记互动；"
                              "确实是另一个人，回「强制新增」。")
-                return Reply("\n".join(lines))
+                return Reply(
+                    "\n".join(lines),
+                    card=cards.person_confirm_card(
+                        pending.body,
+                        project=pending.project,
+                        duplicate=True,
+                        duplicates=dups,
+                    ),
+                )
             self._pending.pop(key, None)
             return _api_error_reply(exc)
         self._pending.pop(key, None)

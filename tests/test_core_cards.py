@@ -152,6 +152,39 @@ def test_mobile_first_layout_constraints() -> None:
         cards.problem_card(title="先选活动", message="请先选定项目和活动", show_menu=True),
         cards.error_card(message="boom"),
         cards.answer_card(title="库内问答", text="缺 2 项"),
+        cards.selection_card(
+            projects=["惠民社区保障资金项目"],
+            activities=["01-义诊活动"],
+            project="惠民社区保障资金项目",
+            activity="01-义诊活动",
+            show_continue_last=True,
+        ),
+        cards.person_card(
+            {
+                "id": 12, "name": "王建国", "category_label": "居民",
+                "phone_masked": "138****5678", "address_building": "3栋502",
+                "tags": ["独居老人"], "traits": "戴眼镜",
+                "next_follow_at": "2026-12-30", "last_contact_at": "2026-12-20",
+                "notes": [{"noted_at": "2026-12-20", "content": "上门送药"}],
+                "activities": [{"activity_dir": "01-义诊"}],
+            },
+            can_link=True,
+        ),
+        cards.people_list_card(
+            title="待跟进",
+            items=[{"id": 12, "name": "王建国", "category_label": "居民",
+                    "address_building": "3栋502", "phone_masked": "138****5678"}],
+            total=1,
+            hint="发「回访 #编号 内容」",
+        ),
+        cards.person_confirm_card(
+            {"name": "赵阿姨", "category": "resident", "address_building": "1栋101",
+             "phone": "13800001111", "tags": ["独居"]},
+            project="惠民社区保障资金项目",
+            duplicate=True,
+            duplicates=[{"id": 7, "name": "赵阿姨", "category_label": "居民",
+                         "address_building": "1栋101", "phone_masked": "138****1111"}],
+        ),
     ]
     for c in sample_cards:
         _assert_card(c)

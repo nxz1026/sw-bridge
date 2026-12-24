@@ -287,6 +287,103 @@ def build_action_handler(
                     sessions, event, catalog, projects, activities
                 )
 
+            if act == "continue_last":
+                project, activity = _current(sessions, event)
+                if not project or not activity:
+                    return Reply(
+                        "没有可续接的上次活动，请重新选择。",
+                        card=cards.selection_card(
+                            projects=projects,
+                            activities=await catalog.activities(project),
+                            project=project,
+                            activity=activity,
+                            hint="请先选定项目和活动",
+                        ),
+                    )
+                sessions.touch(event.adapter, event.chat_id)
+                activities = await catalog.activities(project)
+                stashed_items = inbox.pop_all(event.adapter, event.chat_id) if inbox is not None else []
+                if stashed_items and flush_inbox is not None:
+                    import asyncio
+
+                    asyncio.create_task(
+                        flush_inbox(event.adapter, event.chat_id, project, activity, stashed_items)
+                    )
+                    return _reply_with(
+                        sessions, event, catalog, projects, activities,
+                        note=f"已继续使用上次活动：{activity}，正在自动归档暂存的 {len(stashed_items)} 项素材…",
+                    )
+                return _reply_with(
+                    sessions, event, catalog, projects, activities,
+                    note=f"已继续使用上次活动：{activity}",
+                )
+
+            if act == "people_due":
+                if uploader is None or not hasattr(uploader, "people_due"):
+                    return Reply(
+                        "通讯录接口未配置",
+                        card=cards.error_card(message="people_due not configured"),
+                    )
+                try:
+                    res = await uploader.people_due(limit=8)
+                except SwApiError as exc:
+                    if exc.status_code == 403 and "尚未绑定" in str(exc):
+                        raise
+                    return Reply(
+                        f"暂时查不了待跟进：{exc.message}",
+                        card=cards.problem_card(title="无法查看", message=exc.message),
+                    )
+                items = list((res or {}).get("items") or [])
+                total = int((res or {}).get("total", len(items)))
+                return Reply(
+                    f"待跟进 {total} 人",
+                    card=cards.people_list_card(
+                        title="待跟进",
+                        items=items,
+                        total=total,
+                        hint="发「回访 #编号 内容」可记跟进",
+                    ),
+                    data={"kind": "people_due", "total": total, "items": items},
+                )
+
+            if act == "people_link_act":
+                project, activity = _current(sessions, event)
+                if not project or not activity:
+                    return Reply(
+                        "请先选定活动再关联人员",
+                        card=cards.problem_card(
+                            title="先选活动",
+                            message="关联人员需要先选定项目和活动。",
+                            show_menu=True,
+                        ),
+                    )
+                if uploader is None or not hasattr(uploader, "people_link_activity"):
+                    return Reply(
+                        "通讯录接口未配置",
+                        card=cards.error_card(message="people_link_activity not configured"),
+                    )
+                try:
+                    pid = int(str(event.value or "").strip())
+                except ValueError:
+                    return Reply("人员编号无效", card=cards.error_card(message="invalid person id"))
+                try:
+                    await uploader.people_link_activity(pid, project, activity)
+                except SwApiError as exc:
+                    if exc.status_code == 403 and "尚未绑定" in str(exc):
+                        raise
+                    return Reply(
+                        f"关联失败：{exc.message}",
+                        card=cards.problem_card(title="无法关联", message=exc.message),
+                    )
+                return Reply(
+                    f"已将 #{pid} 关联到「{activity}」",
+                    card=cards.answer_card(
+                        title="已关联活动",
+                        text=f"已将 **#{pid}** 加入 **{project} · {activity}**。",
+                    ),
+                    data={"kind": "people_linked", "person_id": pid, "project": project, "activity": activity},
+                )
+
             if act == "ingest_public_kb":
                 stashed_items = inbox.pop_all(event.adapter, event.chat_id) if inbox is not None else []
                 if not stashed_items:
