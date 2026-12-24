@@ -54,7 +54,10 @@ class Catalog:
         ):
             return cached
         try:
-            rows = list(await self.client.projects())
+            rows = [
+                p for p in await self.client.projects()
+                if p and p != "共享参考资料"
+            ]
             self._projects[oid] = rows
             log.info("刷新项目清单：%d 个", len(rows))
         except SwApiError as exc:
@@ -71,7 +74,7 @@ class Catalog:
     async def activities(
         self, project: str | None, *, refresh: bool = False
     ) -> list[str]:
-        if not project:
+        if not project or project == "共享参考资料":
             return []
         oid = FEISHU_OPEN_ID.get() or ""
         key = (oid, project)
@@ -95,6 +98,8 @@ class Catalog:
 
 def _current(sessions: SessionStore, event: ActionEvent) -> tuple[str | None, str | None]:
     session = sessions.get(event.adapter, event.chat_id)
+    if session.project == "共享参考资料":
+        return None, None
     return session.project, session.activity
 
 

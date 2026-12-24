@@ -209,3 +209,31 @@ def test_selection_card_only_uses_supported_tags() -> None:
     assert '"tag": "action"' not in body  # 2.0 不支持 action 容器
     assert '"tag": "select_static"' in body
     assert PROJECTS[1] in body
+
+
+@run_async
+async def test_shared_kb_excluded_from_catalog_and_session(tmp_path: Path) -> None:
+    class _ClientWithShared:
+        def __init__(self) -> None:
+            self.activity_calls: list[str] = []
+
+        async def projects(self) -> list[str]:
+            return ["惠民社区保障资金项目", "共享参考资料"]
+
+        async def activities(self, project: str) -> list[str]:
+            self.activity_calls.append(project)
+            return ["01-义诊"]
+
+    cli = _ClientWithShared()
+    catalog = Catalog(cli)
+    assert await catalog.projects() == ["惠民社区保障资金项目"]
+    assert await catalog.activities("共享参考资料") == []
+    assert cli.activity_calls == []
+
+    store = SessionStore(str(tmp_path / "sessions.json"))
+    store.set_project("feishu", "oc_1", "共享参考资料")
+    on_action = build_action_handler(sessions=store, catalog=catalog)
+    reply = await on_action(_event("menu"))
+    assert reply is not None
+    assert reply.data["project"] is None
+    assert cli.activity_calls == []

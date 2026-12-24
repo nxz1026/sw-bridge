@@ -207,6 +207,9 @@ def build_handler(
     async def _handle_inner(msg: InboundMessage) -> Reply | None:
         if True:
             session = sessions.get(msg.adapter, msg.chat_id)
+            if session.project == "共享参考资料":
+                session.project = None
+                session.activity = None
             stale = sessions.is_stale(msg.adapter, msg.chat_id) if inbox is not None else False
             # 项目一旦在会话里选过，活动就以会话为准——哪怕它是空串
             # （点项目会刻意清空活动，防止照片串到旧活动目录）。
