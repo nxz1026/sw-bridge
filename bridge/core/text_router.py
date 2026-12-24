@@ -223,6 +223,16 @@ async def route_text_message(
     return Reply("没看懂这条消息。\n\n" + commands.render_help(), card=cards.help_card())
 
 
+def _is_safe_name(value: str) -> bool:
+    """拦截明显非法的项目/活动名（防乱输路径穿越污染 session）。"""
+    raw = (value or "").strip()
+    if not raw or "\x00" in raw:
+        return False
+    if raw in (".", "..") or "/" in raw or "\\" in raw or ".." in raw:
+        return False
+    return True
+
+
 async def _dispatch_command(
     command: Any,
     msg: InboundMessage,
@@ -240,11 +250,23 @@ async def _dispatch_command(
 ) -> Reply | None:
     kind = command.kind
     if kind == "set_project":
-        session = sessions.set_project(msg.adapter, msg.chat_id, command.value or "")
-        return handlers["status"](session, note=f"项目已设为：{command.value}")
+        val = (command.value or "").strip()
+        if not _is_safe_name(val):
+            return Reply(
+                f"项目名非法：{val or '（空）'}。请发送「选择」点选项目。",
+                card=cards.problem_card(title="项目名非法", message="不能包含 /、\\ 或 ..", show_menu=True),
+            )
+        session = sessions.set_project(msg.adapter, msg.chat_id, val)
+        return handlers["status"](session, note=f"项目已设为：{val}")
     if kind == "set_activity":
-        session = sessions.set_activity(msg.adapter, msg.chat_id, command.value or "")
-        return handlers["status"](session, note=f"活动已设为：{command.value}")
+        val = (command.value or "").strip()
+        if not _is_safe_name(val):
+            return Reply(
+                f"活动名非法：{val or '（空）'}。请发送「选择」点选活动。",
+                card=cards.problem_card(title="活动名非法", message="不能包含 /、\\ 或 ..", show_menu=True),
+            )
+        session = sessions.set_activity(msg.adapter, msg.chat_id, val)
+        return handlers["status"](session, note=f"活动已设为：{val}")
     if kind == "status":
         return handlers["status"](session)
     if kind == "usage":

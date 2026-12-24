@@ -144,7 +144,10 @@ class PeopleCommands:
     async def _resolve(self, ref: str) -> tuple[dict[str, Any] | None, Reply | None]:
         try:
             if ref.startswith("#"):
-                return await self.client.people_detail(int(ref[1:])), None
+                num = ref[1:].strip()
+                if not num.isdigit():
+                    return None, Reply(f"人员编号「{ref}」无效，请使用纯数字编号，例如「回访 #12 已联系」。")
+                return await self.client.people_detail(int(num)), None
             r = await self.client.people_search(ref, limit=MAX_LIST + 1)
         except SwApiError as exc:
             return None, _api_error_reply(exc)
