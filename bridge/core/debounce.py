@@ -68,7 +68,7 @@ class PhotoBatchBuffer:
             and batch["saved"] > 0
         ):
             self.pending_brief_after_photos.pop(key, None)
-            await self.notify(
+            sent_mid = await self.notify(
                 adapter_name,
                 chat_id,
                 Reply(
@@ -81,9 +81,19 @@ class PhotoBatchBuffer:
                 ),
             )
             if self.trigger_brief is not None:
+                import inspect
+
+                kwargs: dict[str, Any] = {}
+                if isinstance(sent_mid, str) and sent_mid.strip():
+                    try:
+                        sig = inspect.signature(self.trigger_brief)
+                        if "pending_message_id" in sig.parameters:
+                            kwargs["pending_message_id"] = sent_mid.strip()
+                    except (TypeError, ValueError):
+                        pass
                 asyncio.create_task(
                     self.trigger_brief(
-                        adapter_name, chat_id, batch["project"], batch["activity"]
+                        adapter_name, chat_id, batch["project"], batch["activity"], **kwargs
                     )
                 )
 

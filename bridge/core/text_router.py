@@ -19,6 +19,62 @@ from .models import InboundMessage, Reply
 from .pipeline import extract_wx_urls
 
 
+async def _run_brief_inplace(
+    msg: InboundMessage,
+    *,
+    uploader: Any,
+    project: str | None,
+    activity: str | None,
+    notify: Any,
+    update_card: Any,
+    dry_run: bool,
+    fallback: Callable[..., Awaitable[Reply]],
+) -> Reply | None:
+    """统一简报生成路径：有 notify+update_card 时先发处理中卡再原地刷新，否则走同步 fallback。"""
+    if notify is not None and update_card is not None and not dry_run and project and activity:
+        submitted = await uploader.run_brief_async(project, activity, with_images=True)
+        tid = str((submitted or {}).get("task_id") or "")
+        if not tid:
+            return Reply(
+                "简报生成已提交但未返回 task_id",
+                card=cards.brief_card(project=project, activity=activity, result=submitted),
+            )
+        pending_reply = Reply(
+            f"正在生成简报草稿（task_id={tid}）…",
+            card=cards.brief_card(project=project, activity=activity, pending_task_id=tid),
+            data={"kind": "brief_pending", "task_id": tid, "project": project, "activity": activity},
+        )
+        mid = await notify(msg.adapter, msg.chat_id, pending_reply)
+        from .runner import _poll_brief_task
+
+        if isinstance(mid, str) and mid.strip():
+            import asyncio
+            from bridge.sw_client import FEISHU_OPEN_ID
+
+            captured_oid = FEISHU_OPEN_ID.get() or None
+
+            async def _finish_brief() -> None:
+                try:
+                    done_reply = await _poll_brief_task(
+                        uploader,
+                        tid,
+                        project=project,
+                        activity=activity,
+                        open_id=captured_oid,
+                    )
+                    await update_card(msg.adapter, msg.chat_id, mid, done_reply)
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("原地更新简报卡片失败 task_id=%s", tid)
+
+            asyncio.create_task(_finish_brief())
+            return None
+        return await _poll_brief_task(uploader, tid, project=project, activity=activity)
+    return await fallback(
+        uploader=uploader, project=project, activity=activity, dry_run=dry_run
+    )
+
+
 async def route_text_message(
     msg: InboundMessage,
     *,
@@ -70,6 +126,8 @@ async def route_text_message(
             catalog=catalog,
             dry_run=dry_run,
             handlers=handlers,
+            notify=notify,
+            update_card=update_card,
         )
 
     # 4. 决策意图路由
@@ -90,47 +148,15 @@ async def route_text_message(
                 uploader=uploader, project=project, activity=activity, dry_run=dry_run
             )
         if intent == "gen_brief":
-            if notify is not None and update_card is not None and not dry_run and project and activity:
-                submitted = await uploader.run_brief_async(project, activity, with_images=True)
-                tid = str((submitted or {}).get("task_id") or "")
-                if not tid:
-                    return Reply(
-                        "简报生成已提交但未返回 task_id",
-                        card=cards.brief_card(project=project, activity=activity, result=submitted),
-                    )
-                pending_reply = Reply(
-                    f"正在生成简报草稿（task_id={tid}）…",
-                    card=cards.brief_card(project=project, activity=activity, pending_task_id=tid),
-                    data={"kind": "brief_pending", "task_id": tid, "project": project, "activity": activity},
-                )
-                mid = await notify(msg.adapter, msg.chat_id, pending_reply)
-                from .runner import _poll_brief_task
-
-                if isinstance(mid, str) and mid.strip():
-                    import asyncio
-                    from bridge.sw_client import FEISHU_OPEN_ID
-
-                    captured_oid = FEISHU_OPEN_ID.get() or None
-
-                    async def _finish_brief() -> None:
-                        try:
-                            done_reply = await _poll_brief_task(
-                                uploader,
-                                tid,
-                                project=project,
-                                activity=activity,
-                                open_id=captured_oid,
-                            )
-                            await update_card(msg.adapter, msg.chat_id, mid, done_reply)
-                        except Exception:
-                            import logging
-                            logging.getLogger(__name__).exception("原地更新简报卡片失败 task_id=%s", tid)
-
-                    asyncio.create_task(_finish_brief())
-                    return None
-                return await _poll_brief_task(uploader, tid, project=project, activity=activity)
-            return await handlers["gen_brief"](
-                uploader=uploader, project=project, activity=activity, dry_run=dry_run
+            return await _run_brief_inplace(
+                msg,
+                uploader=uploader,
+                project=project,
+                activity=activity,
+                notify=notify,
+                update_card=update_card,
+                dry_run=dry_run,
+                fallback=handlers["gen_brief"],
             )
         if intent == "switch_activity":
             return await handlers["menu"](session, msg, catalog)
@@ -209,7 +235,9 @@ async def _dispatch_command(
     catalog: Any,
     dry_run: bool,
     handlers: dict[str, Callable[..., Awaitable[Reply]]],
-) -> Reply:
+    notify: Any = None,
+    update_card: Any = None,
+) -> Reply | None:
     kind = command.kind
     if kind == "set_project":
         session = sessions.set_project(msg.adapter, msg.chat_id, command.value or "")
@@ -234,8 +262,15 @@ async def _dispatch_command(
             dry_run=dry_run,
         )
     if kind == "gen_brief":
-        return await handlers["gen_brief"](
-            uploader=uploader, project=project, activity=activity, dry_run=dry_run
+        return await _run_brief_inplace(
+            msg,
+            uploader=uploader,
+            project=project,
+            activity=activity,
+            notify=notify,
+            update_card=update_card,
+            dry_run=dry_run,
+            fallback=handlers["gen_brief"],
         )
     if kind == "check_missing":
         return await handlers["check_missing"](

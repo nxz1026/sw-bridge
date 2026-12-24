@@ -213,3 +213,84 @@ def test_text_query_kb_updates_card_in_place(tmp_path):
     assert len(updated) == 1
     assert updated[0][0] == "om_kb_1"
     assert "共完成 5 场" in updated[0][1].text
+
+
+def test_explicit_gen_brief_command_updates_card_in_place(tmp_path):
+    sessions = SessionStore(str(tmp_path / "sessions.json"))
+    sessions.set_project("feishu", "oc_1", "惠民")
+    sessions.set_activity("feishu", "oc_1", "重阳茶话会")
+
+    sent = []
+    updated = []
+
+    async def fake_notify(adapter_name, chat_id, reply):
+        sent.append(reply)
+        return "om_cmd_brief_1"
+
+    async def fake_update(adapter_name, chat_id, message_id, reply):
+        updated.append((message_id, reply))
+
+    handler = build_handler(
+        sessions=sessions,
+        ocr=object(),
+        uploader=_FakeUploader(),
+        notify=fake_notify,
+        update_card=fake_update,
+    )
+
+    async def scenario():
+        msg = InboundMessage(
+            adapter="feishu",
+            chat_id="oc_1",
+            chat_type="p2p",
+            sender_id="ou_1",
+            message_id="om_in_2",
+            text="生成简报",
+        )
+        rep = await handler(msg)
+        assert rep is None
+        await asyncio.sleep(0.05)
+
+    _run(scenario())
+    assert len(sent) == 1
+    assert len(updated) == 1
+    assert updated[0][0] == "om_cmd_brief_1"
+    assert updated[0][1].card is not None
+
+
+def test_debounce_passes_pending_message_id_to_trigger_brief():
+    from bridge.core.debounce import PhotoBatchBuffer
+
+    sent = []
+    captured_kwargs = []
+
+    async def fake_notify(adapter_name, chat_id, reply):
+        sent.append(reply)
+        return f"om_deb_{len(sent)}"
+
+    async def fake_trigger(adapter_name, chat_id, project, activity, *, pending_message_id=None):
+        captured_kwargs.append((project, activity, pending_message_id))
+
+    buf = PhotoBatchBuffer(
+        debounce_seconds=0.01,
+        notify=fake_notify,
+        trigger_brief=fake_trigger,
+        pending_brief_after_photos={("feishu", "oc_1"): ("惠民", "重阳茶话会")},
+    )
+    msg = InboundMessage(
+        adapter="feishu", chat_id="oc_1", chat_type="p2p", sender_id="ou_1", message_id="m1", text=""
+    )
+    buf.photo_batches[("feishu", "oc_1")] = {
+        "project": "惠民", "activity": "重阳茶话会",
+        "saved": 1, "skipped": 0, "failed": 0,
+        "activity_photos": 1, "material_photos": 0, "invoices": 0,
+        "files_detail": [], "task": None,
+    }
+
+    async def scenario():
+        await buf.flush_photo_batch(("feishu", "oc_1"))
+        await asyncio.sleep(0.02)
+
+    _run(scenario())
+    assert len(sent) == 2
+    assert captured_kwargs == [("惠民", "重阳茶话会", "om_deb_2")]

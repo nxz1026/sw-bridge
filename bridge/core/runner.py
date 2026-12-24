@@ -155,6 +155,8 @@ def build_handler(
         activity: str,
         *,
         task_id: str = "",
+        pending_message_id: str | None = None,
+        open_id: str | None = None,
     ) -> None:
         if notify is None or uploader is None or dry_run:
             return
@@ -167,8 +169,12 @@ def build_handler(
                 tid = str((submitted or {}).get("task_id") or "")
             if not tid:
                 return
-            pending_mid: str | None = None
-            if update_card is not None:
+            pending_mid: str | None = (
+                pending_message_id.strip()
+                if isinstance(pending_message_id, str) and pending_message_id.strip()
+                else None
+            )
+            if not pending_mid and update_card is not None:
                 res_mid = await notify(
                     adapter_name,
                     chat_id,
@@ -178,8 +184,9 @@ def build_handler(
                     ),
                 )
                 pending_mid = res_mid if isinstance(res_mid, str) and res_mid.strip() else None
+            captured_oid = open_id if open_id is not None else (FEISHU_OPEN_ID.get() or None)
             reply = await _poll_brief_task(
-                uploader, tid, project=project, activity=activity
+                uploader, tid, project=project, activity=activity, open_id=captured_oid
             )
             if pending_mid and update_card is not None:
                 await update_card(adapter_name, chat_id, pending_mid, reply)
