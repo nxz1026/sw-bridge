@@ -67,22 +67,8 @@ class FeishuConfig:
 
 
 @dataclass
-class DingTalkConfig:
-    enabled: bool = False
-    app_key: str = ""
-    app_secret: str = ""
-    robot_code: str = ""
-    default_notify_chat: str = ""
-
-
-@dataclass
-class WecomConfig:
-    enabled: bool = False
-
-
-@dataclass
 class LlmConfig:
-    """问答用的 OpenAI 兼容端点；留空则 RAG 功能关闭。"""
+    """问答用的 OpenAI 兼容端点；留空时仅走服务端 /api/sw/ask 统一问答。"""
 
     base_url: str = DEFAULT_LLM_BASE_URL
     model: str = DEFAULT_LLM_MODEL
@@ -97,8 +83,6 @@ class Config:
     core: CoreConfig = field(default_factory=CoreConfig)
     sw: SwConfig = field(default_factory=SwConfig)
     feishu: FeishuConfig = field(default_factory=FeishuConfig)
-    dingtalk: DingTalkConfig = field(default_factory=DingTalkConfig)
-    wecom: WecomConfig = field(default_factory=WecomConfig)
     llm: LlmConfig = field(default_factory=LlmConfig)
 
 
@@ -185,8 +169,6 @@ def load(path: str | None = None) -> Config:
     core_raw = _section(raw, "core")
     sw_raw = _section(raw, "sw")
     feishu_raw = _section(raw, "feishu")
-    dingtalk_raw = _section(raw, "dingtalk")
-    wecom_raw = _section(raw, "wecom")
     llm_raw = _section(raw, "llm")
 
     state_path = _text(core_raw, "state_path", "BRIDGE_STATE", DEFAULT_STATE_PATH)
@@ -223,14 +205,6 @@ def load(path: str | None = None) -> Config:
             feishu_raw, "default_notify_chat", "FEISHU_NOTIFY_CHAT"
         ),
     )
-    dingtalk = DingTalkConfig(
-        enabled=_flag(dingtalk_raw, "enabled", False),
-        app_key=_text(dingtalk_raw, "app_key", "DINGTALK_APP_KEY"),
-        app_secret=_text(dingtalk_raw, "app_secret", "DINGTALK_APP_SECRET"),
-        robot_code=_text(dingtalk_raw, "robot_code", "DINGTALK_ROBOT_CODE"),
-        default_notify_chat=_text(dingtalk_raw, "default_notify_chat", None),
-    )
-    wecom = WecomConfig(enabled=_flag(wecom_raw, "enabled", False))
     llm = LlmConfig(
         base_url=_text(llm_raw, "base_url", None) or DEFAULT_LLM_BASE_URL,
         model=_text(llm_raw, "model", None) or DEFAULT_LLM_MODEL,
@@ -240,9 +214,7 @@ def load(path: str | None = None) -> Config:
         timeout=_number(llm_raw, "timeout", 60.0),
     )
 
-    return Config(
-        core=core, sw=sw, feishu=feishu, dingtalk=dingtalk, wecom=wecom, llm=llm
-    )
+    return Config(core=core, sw=sw, feishu=feishu, llm=llm)
 
 
 def validate(cfg: Config) -> list[str]:
@@ -272,19 +244,13 @@ def validate(cfg: Config) -> list[str]:
     if cfg.llm.api_key and not cfg.llm.base_url:
         problems.append("llm.api_key 已给但 llm.base_url 为空")
 
-    if cfg.dingtalk.enabled:
-        for name in ("app_key", "app_secret", "robot_code"):
-            if not getattr(cfg.dingtalk, name):
-                problems.append(f"dingtalk 已启用但 {name} 为空")
-
     return problems
 
 
 def as_redacted(cfg: Config) -> dict[str, Any]:
-    """导出配置字典，token / app_secret 打码，供 ``config show`` 使用。"""
+    """导出配置字典，token / api_key 打码，供 ``config show`` 使用。"""
     data = asdict(cfg)
     data["sw"]["token"] = "***" if cfg.sw.token else ""
-    data["dingtalk"]["app_secret"] = "***" if cfg.dingtalk.app_secret else ""
     data["llm"]["api_key"] = "***" if cfg.llm.api_key else ""
     return data
 

@@ -33,19 +33,8 @@ allow_from = []
 # notify 子命令的默认目标群
 default_notify_chat = ""
 
-[dingtalk]
-enabled = false
-app_key = ""
-app_secret = ""
-robot_code = ""
-# 钉钉群通知的默认会话
-default_notify_chat = ""
-
-[wecom]
-enabled = false
-
 [llm]
-# OpenAI 兼容端点；api_key 留空则库内问答关闭
+# 可选本地兜底 OpenAI 兼容端点；问答默认优先走 social-worker /api/sw/ask
 base_url = "https://api.longcat.chat/openai/v1"
 model = "LongCat-2.5"
 api_key = ""

@@ -93,36 +93,11 @@ def build_adapters(cfg: Config, sessions: SessionStore, *, only: str | None = No
             )
         )
 
-    if cfg.dingtalk.enabled and only in (None, "dingtalk"):
-        if not (cfg.dingtalk.app_key and cfg.dingtalk.app_secret):
-            logger.error("钉钉已启用但 app_key/app_secret 为空，跳过")
-        else:
-            from bridge.adapters.dingtalk import DingTalkAdapter
-
-            adapters.append(
-                DingTalkAdapter(
-                    app_key=cfg.dingtalk.app_key,
-                    app_secret=cfg.dingtalk.app_secret,
-                    robot_code=cfg.dingtalk.robot_code,
-                )
-            )
-
-    if cfg.wecom.enabled and only in (None, "wecom"):
-        from bridge.adapters.wecom import WecomAdapter
-
-        adapter = WecomAdapter()
-        logger.warning("企业微信适配器为占位：%s", adapter.reason)
-        adapters.append(adapter)
-
     return adapters
 
 
 def _make_asker(cfg: Config):
-    """组装库内问答：统计快照 + 文本检索 + LLM。缺 key 时返回 None（只上手输命令）。"""
-    if not cfg.llm.api_key:
-        logger.warning("未配置 llm.api_key，库内问答关闭（可用 LLM_API_KEY 提供）")
-        return None
-
+    """组装库内问答：优先调用 social-worker 服务端 /api/sw/ask，本地快照与 LLM 作兜底。"""
     from bridge.core.library import Library
     from bridge.core.rag import Answerer, Retriever
     from bridge.llm import LlmClient
@@ -131,15 +106,19 @@ def _make_asker(cfg: Config):
     library = Library(
         sw, cache_path=str(Path(cfg.core.state_path).expanduser().parent / "library.json")
     )
-    llm = LlmClient(
-        base_url=cfg.llm.base_url,
-        model=cfg.llm.model,
-        api_key=cfg.llm.api_key,
-        temperature=cfg.llm.temperature,
-        max_tokens=cfg.llm.max_tokens,
-        timeout=cfg.llm.timeout,
+    llm = (
+        LlmClient(
+            base_url=cfg.llm.base_url,
+            model=cfg.llm.model,
+            api_key=cfg.llm.api_key,
+            temperature=cfg.llm.temperature,
+            max_tokens=cfg.llm.max_tokens,
+            timeout=cfg.llm.timeout,
+        )
+        if cfg.llm.api_key
+        else None
     )
-    return Answerer(llm, Retriever(sw, library))
+    return Answerer(llm, Retriever(sw, library), sw_client=sw, prefer_remote=True)
 
 
 def _make_link_flow(cfg: Config, *, dry_run: bool = False):
@@ -424,8 +403,6 @@ async def _cmd_notify(cfg: Config, *, adapter: str, chat: str, text: str) -> int
 def _default_notify_chat(cfg: Config, adapter: str) -> str:
     if adapter == "feishu":
         return cfg.feishu.default_notify_chat
-    if adapter == "dingtalk":
-        return cfg.dingtalk.default_notify_chat
     return ""
 
 

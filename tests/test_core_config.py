@@ -9,7 +9,6 @@ import pytest
 from bridge.config import (
     BridgeConfig,
     Config,
-    DingTalkConfig,
     FeishuConfig,
     SwConfig,
     as_redacted,
@@ -55,8 +54,6 @@ def test_missing_file_uses_defaults_without_raising(tmp_path: Path) -> None:
     assert cfg.sw.base_url == "http://127.0.0.1:8001"
     assert cfg.core.log_level == "INFO"
     assert cfg.feishu.transport == "long"
-    assert cfg.dingtalk.enabled is False
-    assert cfg.wecom.enabled is False
 
 
 def test_toml_values_are_loaded(tmp_path: Path) -> None:
@@ -106,9 +103,6 @@ enabled = true
     assert cfg.feishu.transport == "poll"
     assert cfg.feishu.chats == ["oc_a", "oc_b"]
     assert cfg.feishu.allow_from == ["ou_1"]
-    assert cfg.dingtalk.enabled is True
-    assert cfg.dingtalk.robot_code == "rc"
-    assert cfg.wecom.enabled is True
 
 
 def test_env_overrides_file(
@@ -151,22 +145,6 @@ chats = ["oc_file"]
     assert cfg.core.state_path.endswith("env-state.json")
 
 
-def test_dingtalk_env_overrides(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = _write(tmp_path, '[sw]\ntoken = "t"\n[dingtalk]\nenabled = true\n')
-    monkeypatch.setenv("DINGTALK_APP_KEY", "ak")
-    monkeypatch.setenv("DINGTALK_APP_SECRET", "as")
-    monkeypatch.setenv("DINGTALK_ROBOT_CODE", "rc")
-
-    cfg = load(str(path))
-
-    assert cfg.dingtalk.app_key == "ak"
-    assert cfg.dingtalk.app_secret == "as"
-    assert cfg.dingtalk.robot_code == "rc"
-    assert validate(cfg) == []
-
-
 def test_bridge_config_env_selects_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -206,20 +184,6 @@ def test_validate_reports_poll_without_chats() -> None:
     assert "feishu 轮询模式需要至少一个 chats" in validate(cfg)
 
 
-def test_validate_reports_dingtalk_fields() -> None:
-    cfg = Config(
-        sw=SwConfig(token="t"),
-        feishu=FeishuConfig(enabled=False),
-        dingtalk=DingTalkConfig(enabled=True),
-    )
-
-    problems = validate(cfg)
-
-    assert "dingtalk 已启用但 app_key 为空" in problems
-    assert "dingtalk 已启用但 app_secret 为空" in problems
-    assert "dingtalk 已启用但 robot_code 为空" in problems
-
-
 def test_validate_returns_empty_for_complete_config() -> None:
     cfg = Config(sw=SwConfig(token="t"))
 
@@ -229,14 +193,12 @@ def test_validate_returns_empty_for_complete_config() -> None:
 def test_as_redacted_masks_secrets() -> None:
     cfg = Config(
         sw=SwConfig(base_url="http://x", token="secret-token"),
-        dingtalk=DingTalkConfig(enabled=True, app_secret="secret-as"),
     )
 
     data = as_redacted(cfg)
 
     assert data["sw"]["token"] == "***"
     assert data["sw"]["base_url"] == "http://x"
-    assert data["dingtalk"]["app_secret"] == "***"
     assert "secret-token" not in str(data)
 
 
