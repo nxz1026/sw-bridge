@@ -70,6 +70,21 @@ async def terminate_proc(proc: asyncio.subprocess.Process | None) -> None:
         pass
 
 
+def _extract_message_id(data: Any) -> str | None:
+    """从 lark-cli messages-send 返回值中提取 message_id。"""
+    if not isinstance(data, dict):
+        return None
+    mid = data.get("message_id")
+    if isinstance(mid, str) and mid.strip():
+        return mid.strip()
+    inner = data.get("data")
+    if isinstance(inner, dict):
+        mid = inner.get("message_id")
+        if isinstance(mid, str) and mid.strip():
+            return mid.strip()
+    return None
+
+
 class FeishuClient:
     """飞书 CLI 客户端：包装 lark-cli 进程调用、消息收发与资源下载。"""
 
@@ -153,15 +168,28 @@ class FeishuClient:
             "--markdown", text,
         )
 
-    async def send_card(self, chat_id: str, card: dict) -> None:
+    async def send_card(self, chat_id: str, card: dict) -> str | None:
         arg, path = card_arg(card)
         try:
-            await self.run(
+            data = await self.run(
                 "im", "+messages-send",
                 "--as", "bot",
                 "--chat-id", chat_id,
                 "--msg-type", "interactive",
                 "--content", arg,
+            )
+            return _extract_message_id(data)
+        finally:
+            drop_file(path)
+
+    async def update_card_message(self, message_id: str, card: dict[str, Any]) -> None:
+        """按 message_id 调用飞书 PATCH 接口原地更新已发送卡片。"""
+        arg, path = card_arg({"content": json.dumps(card, ensure_ascii=False)})
+        try:
+            await self.run(
+                "api", "PATCH", f"/open-apis/im/v1/messages/{message_id}",
+                "--as", "bot",
+                "--data", arg,
             )
         finally:
             drop_file(path)

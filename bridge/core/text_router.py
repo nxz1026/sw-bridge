@@ -38,7 +38,8 @@ async def route_text_message(
     dry_run: bool,
     handlers: dict[str, Callable[..., Awaitable[Reply]]],
     is_question: Callable[[str], bool],
-) -> Reply:
+    update_card: Any = None,
+) -> Reply | None:
     """按清晰顺序把纯文本消息分发到对应处理器。"""
     text = msg.text or ""
 
@@ -89,18 +90,65 @@ async def route_text_message(
                 uploader=uploader, project=project, activity=activity, dry_run=dry_run
             )
         if intent == "gen_brief":
+            if notify is not None and update_card is not None and not dry_run and project and activity:
+                submitted = await uploader.run_brief_async(project, activity, with_images=True)
+                tid = str((submitted or {}).get("task_id") or "")
+                if not tid:
+                    return Reply(
+                        "简报生成已提交但未返回 task_id",
+                        card=cards.brief_card(project=project, activity=activity, result=submitted),
+                    )
+                pending_reply = Reply(
+                    f"正在生成简报草稿（task_id={tid}）…",
+                    card=cards.brief_card(project=project, activity=activity, pending_task_id=tid),
+                    data={"kind": "brief_pending", "task_id": tid, "project": project, "activity": activity},
+                )
+                mid = await notify(msg.adapter, msg.chat_id, pending_reply)
+                from .runner import _poll_brief_task
+
+                if isinstance(mid, str) and mid.strip():
+                    import asyncio
+
+                    async def _finish_brief() -> None:
+                        try:
+                            done_reply = await _poll_brief_task(uploader, tid, project=project, activity=activity)
+                            await update_card(msg.adapter, msg.chat_id, mid, done_reply)
+                        except Exception:
+                            import logging
+                            logging.getLogger(__name__).exception("原地更新简报卡片失败 task_id=%s", tid)
+
+                    asyncio.create_task(_finish_brief())
+                    return None
+                return await _poll_brief_task(uploader, tid, project=project, activity=activity)
             return await handlers["gen_brief"](
                 uploader=uploader, project=project, activity=activity, dry_run=dry_run
             )
         if intent == "switch_activity":
             return await handlers["menu"](session, msg, catalog)
         if intent == "query_kb" and asker is not None:
+            pending_mid: str | None = None
             if notify is not None:
                 try:
-                    await notify(msg.adapter, msg.chat_id, Reply("正在翻台账核对，请稍等几秒…"))
+                    sent = await notify(
+                        msg.adapter,
+                        msg.chat_id,
+                        Reply(
+                            "正在翻台账核对，请稍等几秒…",
+                            card=cards.answer_card(
+                                title="正在核对台账…",
+                                text="正在翻阅台账与历史记录，请稍等几秒…",
+                            ),
+                        ),
+                    )
+                    if isinstance(sent, str) and sent.strip():
+                        pending_mid = sent.strip()
                 except Exception:
                     pass
-            return await handlers["answer"](text, project=project, asker=asker)
+            ans = await handlers["answer"](text, project=project, asker=asker)
+            if pending_mid and update_card is not None:
+                await update_card(msg.adapter, msg.chat_id, pending_mid, ans)
+                return None
+            return ans
         if intent == "field_note" and has_active and auto_field_note:
             sessions.touch(msg.adapter, msg.chat_id)
             return await handlers["field_note"](

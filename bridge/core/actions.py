@@ -139,14 +139,32 @@ def build_action_handler(
     catalog: Catalog,
     uploader: Any = None,
     notify: Any = None,
+    update_card: Any = None,
     inbox: Any = None,
     flush_inbox: Any = None,
     pass_user_identity: bool = False,
 ):
     """返回 ``ActionHandler``：吃 ``ActionEvent``，吐要回填的卡片。"""
 
+    async def _deliver_brief_reply(
+        adapter_name: str,
+        chat_id: str,
+        message_id: str | None,
+        reply: Reply,
+    ) -> None:
+        if update_card is not None and message_id:
+            await update_card(adapter_name, chat_id, message_id, reply)
+        elif notify is not None:
+            await notify(adapter_name, chat_id, reply)
+
     async def _poll_and_push_brief(
-        adapter_name: str, chat_id: str, project: str, activity: str, task_id: str
+        adapter_name: str,
+        chat_id: str,
+        project: str,
+        activity: str,
+        task_id: str,
+        *,
+        message_id: str | None = None,
     ) -> None:
         import asyncio
 
@@ -161,8 +179,7 @@ def build_action_handler(
                         f"简报草稿已就绪：{(res or {}).get('path') or activity}",
                         card=cards.brief_card(project=project, activity=activity, result=res),
                     )
-                    if notify is not None:
-                        await notify(adapter_name, chat_id, reply)
+                    await _deliver_brief_reply(adapter_name, chat_id, message_id, reply)
                     return
                 if status == "failed":
                     err = str((st or {}).get("error") or "未知错误")
@@ -170,8 +187,7 @@ def build_action_handler(
                         f"简报生成失败：{err}",
                         card=cards.brief_card(project=project, activity=activity, error=err),
                     )
-                    if notify is not None:
-                        await notify(adapter_name, chat_id, reply)
+                    await _deliver_brief_reply(adapter_name, chat_id, message_id, reply)
                     return
                 await asyncio.sleep(2.5)
         except Exception:  # noqa: BLE001 - 后台轮询不能炸主循环
@@ -446,9 +462,16 @@ def build_action_handler(
                     )
                 submitted = await uploader.run_brief_async(project, activity, with_images=True)
                 task_id = str((submitted or {}).get("task_id") or "")
-                if task_id and notify is not None:
+                if task_id and (notify is not None or update_card is not None):
                     asyncio.create_task(
-                        _poll_and_push_brief(event.adapter, event.chat_id, project, activity, task_id)
+                        _poll_and_push_brief(
+                            event.adapter,
+                            event.chat_id,
+                            project,
+                            activity,
+                            task_id,
+                            message_id=event.message_id or None,
+                        )
                     )
                 return Reply(
                     f"已提交带图简报生成（task_id={task_id}），完成后将自动推送至此聊天。",

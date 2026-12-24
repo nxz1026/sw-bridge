@@ -267,6 +267,18 @@ class FeishuAdapter(Adapter):
         finally:
             self._drop_file(path)
 
+    async def update_card_message(self, message_id: str, card: dict[str, Any]) -> None:
+        """按 message_id 原地更新已发送的交互卡片。"""
+        arg, path = self._card_arg({"content": json.dumps(card, ensure_ascii=False)})
+        try:
+            await self.run(
+                "api", "PATCH", f"/open-apis/im/v1/messages/{message_id}",
+                "--as", "bot",
+                "--data", arg,
+            )
+        finally:
+            self._drop_file(path)
+
     async def _reply(self, message_id: str, reply: Reply) -> None:
         if reply.card is not None:
             try:
@@ -300,16 +312,25 @@ class FeishuAdapter(Adapter):
             "--markdown", text,
         )
 
-    async def send_card(self, chat_id: str, card: dict) -> None:
+    async def send_card(self, chat_id: str, card: dict) -> str | None:
         arg, path = self._card_arg(card)
         try:
-            await self.run(
+            data = await self.run(
                 "im", "+messages-send",
                 "--as", "bot",
                 "--chat-id", chat_id,
                 "--msg-type", "interactive",
                 "--content", arg,
             )
+            if isinstance(data, dict):
+                mid = data.get("message_id")
+                if not (isinstance(mid, str) and mid.strip()):
+                    inner = data.get("data")
+                    if isinstance(inner, dict):
+                        mid = inner.get("message_id")
+                if isinstance(mid, str) and mid.strip():
+                    return mid.strip()
+            return None
         finally:
             self._drop_file(path)
 

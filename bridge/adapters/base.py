@@ -54,9 +54,16 @@ class Adapter(abc.ABC):
         """默认退化为纯文本，平台支持 markdown 时再覆盖。"""
         await self.send_text(chat_id, text)
 
-    async def send_card(self, chat_id: str, card: dict) -> None:
-        """发一张卡片。默认不支持，抛 :class:`AdapterError` 让上层退化成文本。"""
+    async def send_card(self, chat_id: str, card: dict) -> str | None:
+        """发一张卡片。默认不支持，抛 :class:`AdapterError` 让上层退化成文本。
+
+        返回平台消息 ID（支持时），供后续原地刷新使用。
+        """
         raise AdapterError(f"{self.name} 不支持卡片")
+
+    async def update_card_message(self, message_id: str, card: dict) -> None:
+        """按 message_id 原地刷新已发送卡片。默认不支持，抛 :class:`AdapterError`。"""
+        raise AdapterError(f"{self.name} 不支持原地刷新卡片")
 
     @abc.abstractmethod
     async def download(self, media: Media) -> bytes: ...

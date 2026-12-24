@@ -167,6 +167,7 @@ def _make_handler(
     asker=None,
     inbox=None,
     notify=None,
+    update_card=None,
 ):
     """把「按名字找适配器下载」注入给核心，核心因此不依赖具体适配器。"""
     by_name = {a.name: a for a in adapters}
@@ -217,6 +218,7 @@ def _make_handler(
         inbox=inbox,
         photo_debounce_seconds=3.0 if not dry_run else 0.0,
         notify=notify,
+        update_card=update_card,
         auto_field_note=True,
         decision_router=decision_router,
         pass_user_identity=cfg.sw.pass_user_identity,
@@ -239,17 +241,36 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
     inbox = PendingInbox()
     by_name = {a.name: a for a in adapters}
 
-    async def notify(adapter_name: str, chat_id: str, reply: Reply) -> None:
+    async def notify(adapter_name: str, chat_id: str, reply: Reply) -> str | None:
         adapter = by_name.get(adapter_name)
         if adapter is None:
-            return
+            return None
         if reply.card is not None and hasattr(adapter, "send_card"):
             try:
-                await adapter.send_card(chat_id, reply.card)
-                return
+                res = await adapter.send_card(chat_id, reply.card)
+                return res if isinstance(res, str) and res.strip() else None
             except Exception:
                 logger.warning("推送卡片失败，降级文本", exc_info=True)
         await adapter.send_markdown(chat_id, reply.text)
+        return None
+
+    async def update_card_msg(
+        adapter_name: str, chat_id: str, message_id: str | None, reply: Reply
+    ) -> None:
+        adapter = by_name.get(adapter_name)
+        if adapter is None:
+            return
+        if (
+            message_id
+            and reply.card is not None
+            and hasattr(adapter, "update_card_message")
+        ):
+            try:
+                await adapter.update_card_message(message_id, reply.card)
+                return
+            except Exception:
+                logger.warning("原地刷新卡片失败，降级新发消息 message_id=%s", message_id, exc_info=True)
+        await notify(adapter_name, chat_id, reply)
 
     async def flush_inbox(adapter_name: str, chat_id: str, project: str, activity: str, items) -> None:
         up = _uploader(cfg)
@@ -321,13 +342,14 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
     asker = _make_asker(cfg)
     handler = _make_handler(
         cfg, sessions, adapters, dry_run=dry_run, catalog=catalog, asker=asker,
-        inbox=inbox, notify=notify,
+        inbox=inbox, notify=notify, update_card=update_card_msg,
     )
     on_action = build_action_handler(
         sessions=sessions,
         catalog=catalog,
         uploader=_uploader(cfg),
         notify=notify,
+        update_card=update_card_msg,
         inbox=inbox,
         flush_inbox=flush_inbox,
         pass_user_identity=cfg.sw.pass_user_identity,

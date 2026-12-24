@@ -127,6 +127,7 @@ def build_handler(
     inbox: PendingInbox | None = None,
     photo_debounce_seconds: float = 0.0,
     notify: Any = None,
+    update_card: Any = None,
     auto_field_note: bool = False,
     decision_router: Any = None,
     voice_analyzer: Any = None,
@@ -166,10 +167,24 @@ def build_handler(
                 tid = str((submitted or {}).get("task_id") or "")
             if not tid:
                 return
+            pending_mid: str | None = None
+            if update_card is not None:
+                res_mid = await notify(
+                    adapter_name,
+                    chat_id,
+                    Reply(
+                        f"正在为 {project}/{activity} 生成带图简报…",
+                        card=cards.brief_card(project=project, activity=activity, pending_task_id=tid),
+                    ),
+                )
+                pending_mid = res_mid if isinstance(res_mid, str) and res_mid.strip() else None
             reply = await _poll_brief_task(
                 uploader, tid, project=project, activity=activity
             )
-            await notify(adapter_name, chat_id, reply)
+            if pending_mid and update_card is not None:
+                await update_card(adapter_name, chat_id, pending_mid, reply)
+            else:
+                await notify(adapter_name, chat_id, reply)
         except Exception:  # noqa: BLE001 - 后台推送失败不能炸进程
             logger.exception("后台生成并推送简报失败：%s/%s", project, activity)
 
@@ -319,6 +334,7 @@ def build_handler(
                 people=people,
                 decision_router=decision_router,
                 notify=notify,
+                update_card=update_card,
                 auto_field_note=auto_field_note,
                 dry_run=dry_run,
                 handlers={
