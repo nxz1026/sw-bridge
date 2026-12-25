@@ -105,59 +105,11 @@ def build_handler(
 ) -> MessageHandler:
     image_flow = ImageFlow(ocr=ocr, uploader=uploader, dry_run=dry_run)
     file_flow = FileFlow(uploader=uploader, dry_run=dry_run)
-    pending_brief_after_photos: dict[tuple[str, str], tuple[str, str]] = {}
     copilot_sessions: dict[tuple[str, str], str] = {}
-
-    async def _trigger_brief_and_push(
-        adapter_name: str,
-        chat_id: str,
-        project: str,
-        activity: str,
-        *,
-        task_id: str = "",
-        pending_message_id: str | None = None,
-        open_id: str | None = None,
-    ) -> None:
-        if notify is None or uploader is None or dry_run:
-            return
-        try:
-            tid = task_id
-            if not tid:
-                submitted = await _resolve(uploader.run_brief_async(project, activity, with_images=True))
-                tid = str((submitted or {}).get("task_id") or "")
-            if not tid:
-                return
-            pending_mid = (
-                pending_message_id.strip()
-                if isinstance(pending_message_id, str) and pending_message_id.strip()
-                else None
-            )
-            if not pending_mid and update_card is not None:
-                res_mid = await notify(
-                    adapter_name,
-                    chat_id,
-                    Reply(
-                        f"正在为 {project}/{activity} 生成带图简报…",
-                        card=cards.brief_card(project=project, activity=activity, pending_task_id=tid),
-                    ),
-                )
-                pending_mid = res_mid if isinstance(res_mid, str) and res_mid.strip() else None
-            captured_oid = open_id if open_id is not None else (FEISHU_OPEN_ID.get() or None)
-            reply = await _poll_brief_task(
-                uploader, tid, project=project, activity=activity, open_id=captured_oid
-            )
-            if pending_mid and update_card is not None:
-                await update_card(adapter_name, chat_id, pending_mid, reply)
-            else:
-                await notify(adapter_name, chat_id, reply)
-        except Exception:  # noqa: BLE001
-            logger.exception("后台生成并推送简报失败：%s/%s", project, activity)
 
     photo_buffer = PhotoBatchBuffer(
         debounce_seconds=photo_debounce_seconds,
         notify=notify,
-        trigger_brief=_trigger_brief_and_push,
-        pending_brief_after_photos=pending_brief_after_photos,
     )
 
     async def _forward_to_copilot(
@@ -347,53 +299,6 @@ def build_handler(
         )
 
     return handle
-
-
-async def _issue_login_token(uploader: Any, oid: str | None = None) -> str:
-    target = oid if oid is not None else (FEISHU_OPEN_ID.get() or "")
-    if not target or uploader is None or not hasattr(uploader, "create_feishu_login_token"):
-        return ""
-    try:
-        return str(await _resolve(uploader.create_feishu_login_token(target)) or "").strip()
-    except Exception:  # noqa: BLE001
-        return ""
-
-
-async def _poll_brief_task(
-    uploader: Any,
-    task_id: str,
-    *,
-    project: str,
-    activity: str,
-    poll_interval: float = 2.0,
-    timeout_seconds: float = 180.0,
-    open_id: str | None = None,
-) -> Reply:
-    deadline = asyncio.get_running_loop().time() + timeout_seconds
-    while asyncio.get_running_loop().time() < deadline:
-        st = await _resolve(uploader.get_task(task_id))
-        status = str((st or {}).get("status") or "")
-        if status == "done":
-            res = st.get("result") if isinstance(st, dict) else {}
-            login_tok = await _issue_login_token(uploader, open_id)
-            return Reply(
-                f"简报草稿已生成：{(res or {}).get('path') or activity}",
-                card=cards.brief_card(project=project, activity=activity, result=res, login_token=login_tok),
-                data={"ok": True, "kind": "brief", "task_id": task_id, "result": res},
-            )
-        if status == "failed":
-            err = str((st or {}).get("error") or "未知错误")
-            login_tok = await _issue_login_token(uploader, open_id)
-            return Reply(
-                f"简报生成失败：{err}",
-                card=cards.brief_card(project=project, activity=activity, error=err, login_token=login_tok),
-                data={"ok": False, "kind": "brief", "task_id": task_id, "error": err},
-            )
-        await asyncio.sleep(poll_interval)
-    return Reply(
-        f"简报仍在后台生成中（task_id={task_id}），请稍后前往工作台查看。",
-        card=cards.brief_card(project=project, activity=activity, pending_task_id=task_id),
-    )
 
 
 async def _handle_media(

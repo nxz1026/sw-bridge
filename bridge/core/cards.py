@@ -30,7 +30,6 @@ __all__ = [
     "card",
     "error_card",
     "feishu_in_app_url",
-    "field_note_card",
     "missing_card",
     "people_list_card",
     "problem_card",
@@ -309,22 +308,6 @@ def batch_photo_card(
             _row(btns),
         ],
         template=ORANGE if failed else GREEN,
-    )
-
-
-def field_note_card(
-    *,
-    project: str,
-    activity: str,
-    text: str,
-    source: str = "feishu_text",
-) -> Card:
-    tag = "语音" if "voice" in source else "文字"
-    return card(title=f"📝 已记录现场速记（{tag}）", body=[
-            _md(f"**活动**：{project} / {activity}\n**内容**：{text[:1500]}"),
-            _row([_btn("生成简报", {"act": "generate_brief"})]),
-        ],
-        template=GREEN,
     )
 
 

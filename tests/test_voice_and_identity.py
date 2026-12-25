@@ -92,14 +92,17 @@ def test_sw_client_projects_excludes_shared_kb_and_forwards_open_id():
         oid = request.headers.get("x-feishu-open-id")
         if oid == "ou_user_a":
             return httpx.Response(200, json={
-                "username": "user_a",
-                "role": "editor",
-                "projects": {"项目A": "write", "共享参考资料": "write"},
+                "items": [
+                    {"id": "prj_a", "name": "项目A"},
+                    {"id": "prj_kb", "name": "共享参考资料"},
+                ],
             })
         return httpx.Response(200, json={
-            "username": "admin",
-            "role": "admin",
-            "projects": {"项目A": "write", "项目B": "write", "共享参考资料": "write"},
+            "items": [
+                {"id": "prj_a", "name": "项目A"},
+                {"id": "prj_b", "name": "项目B"},
+                {"id": "prj_kb", "name": "共享参考资料"},
+            ],
         })
 
     async def _run():
@@ -107,8 +110,8 @@ def test_sw_client_projects_excludes_shared_kb_and_forwards_open_id():
         client = SocialWorkClient(base_url="http://127.0.0.1:8001", token="sk-sw-test", transport=transport)
         try:
             with use_feishu_open_id("ou_user_a"):
-                projs_a = await client.projects()
-            projs_default = await client.projects()
+                projs_a = [p["name"] for p in await client.v7_list_projects()]
+            projs_default = [p["name"] for p in await client.v7_list_projects()]
             return projs_a, projs_default
         finally:
             await client.aclose()
@@ -121,18 +124,18 @@ def test_sw_client_projects_excludes_shared_kb_and_forwards_open_id():
 
 def test_catalog_and_handlers_isolate_by_user_and_prompt_bind(tmp_path):
     class _FakeClient:
-        async def projects(self):
+        async def v7_list_projects(self):
             from bridge.sw_client import FEISHU_OPEN_ID
 
             oid = FEISHU_OPEN_ID.get()
             if oid == "ou_unbound":
                 raise SwApiError("FORBIDDEN", "该飞书账号尚未绑定工作台用户", status_code=403)
             if oid == "ou_alice":
-                return ["A社区项目"]
-            return ["A社区项目", "B社区项目"]
+                return [{"id": "p_a", "name": "A社区项目"}]
+            return [{"id": "p_a", "name": "A社区项目"}, {"id": "p_b", "name": "B社区项目"}]
 
-        async def activities(self, project: str):
-            return [f"{project}-活动1"]
+        async def v7_list_units(self, project_id: str):
+            return [{"id": f"u_{project_id}", "seq_no": 1, "title": f"{project_id}-活动1"}]
 
         async def create_feishu_bind_token(self, open_id: str) -> str:
             return f"tok_{open_id}"

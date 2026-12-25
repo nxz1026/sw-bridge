@@ -24,7 +24,7 @@ def test_core_cards_schema():
     _check_card(cards.upload_card(ok=True, media_kind="image", file_name="a.jpg", project="A社区", activity="重阳"))
     _check_card(cards.upload_card(ok=False, media_kind="file", file_name="b.pdf", error="失败"))
     _check_card(cards.batch_photo_card(project="A社区", activity="重阳", saved=3, skipped=1, failed=0, notes=1))
-    _check_card(cards.field_note_card(project="A社区", activity="重阳", text="来了30位老人", source="feishu_voice"))
+    _check_card(cards.brief_card(project="A社区", activity="重阳", result={"generated": [{"deliverable_key": "brief"}]}, unit_id="unt_1"))
     _check_card(cards.answer_card(title="AI 回复", text="你好"))
     _check_card(cards.problem_card(title="先选活动", message="请先选择", show_menu=True))
     _check_card(cards.error_card(message="boom"))

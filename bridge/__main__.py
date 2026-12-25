@@ -250,19 +250,13 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
                                 files_detail.append(f"[活动照] {renamed}")
                 elif it.kind == "text":
                     txt = it.data.decode("utf-8", errors="replace").strip()
-                    if txt:
-                        if unit_id and hasattr(up, "v7_ingest_inbox"):
-                            await up.v7_ingest_inbox(unit_id, raw_text=txt, auto_apply=True)
-                        else:
-                            await up.add_field_note(project, activity, txt, source="feishu_voice")
+                    if txt and unit_id:
+                        await up.v7_ingest_inbox(unit_id, raw_text=txt, auto_apply=True)
                         notes += 1
                 elif it.kind == "audio" and adapter is not None and hasattr(adapter, "transcribe"):
                     txt = await adapter.transcribe(it.data)
-                    if txt:
-                        if unit_id and hasattr(up, "v7_ingest_inbox"):
-                            await up.v7_ingest_inbox(unit_id, raw_text=txt, auto_apply=True)
-                        else:
-                            await up.add_field_note(project, activity, txt, source="feishu_voice")
+                    if txt and unit_id:
+                        await up.v7_ingest_inbox(unit_id, raw_text=txt, auto_apply=True)
                         notes += 1
                 elif it.kind == "file":
                     await f_flow.run(

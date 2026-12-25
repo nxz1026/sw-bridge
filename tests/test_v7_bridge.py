@@ -267,7 +267,7 @@ def test_v7_pipeline_runner_and_debounce(tmp_path: Path) -> None:
         pushed.append(r)
 
     async def _run_debounce():
-        buf = PhotoBatchBuffer(debounce_seconds=0.01, notify=_notify, trigger_brief=None)
+        buf = PhotoBatchBuffer(debounce_seconds=0.01, notify=_notify)
         m = InboundMessage(adapter="feishu", chat_id="oc_1", chat_type="p2p", sender_id="ou_1", message_id="m3")
         buf.record_debounced_photo(m, "A社区项目", "01-重阳", rep_img)
         await asyncio.sleep(0.05)
