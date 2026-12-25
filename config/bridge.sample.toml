@@ -26,6 +26,9 @@ transport = "long"
 # lark-cli 的 profile 名。用独立应用时先执行：
 #   lark-cli profile add --name lark-bridge --app-id cli_xxx --app-secret-stdin
 profile = "lark-bridge"
+# 飞书自建应用 App ID（环境变量 FEISHU_APP_ID）；配置后卡片按钮改走
+# applink.feishu.cn/client/web_app/open 直接拉起内部网页应用，避免外链拦截页
+app_id = ""
 # 只处理这些会话；长连接模式下留空表示全部会话
 chats = []
 # 白名单 open_id，留空表示不限制

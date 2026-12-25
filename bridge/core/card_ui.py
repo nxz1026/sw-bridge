@@ -1,9 +1,18 @@
 """飞书卡片 2.0 移动端优先设计原语。"""
 
+import os
 from typing import Any, Iterable
 from urllib.parse import quote
 
 Card = dict[str, Any]
+
+_FEISHU_APP_ID: str = ""
+
+
+def set_feishu_app_id(app_id: str) -> None:
+    """设置全局飞书自建应用 App ID，用于卡片链接走内部网页应用 AppLink。"""
+    global _FEISHU_APP_ID
+    _FEISHU_APP_ID = str(app_id or "").strip()
 
 # 语义化配色（飞书模板色）
 GREEN = "green"    # 成功 / 就绪
@@ -81,8 +90,22 @@ def _collapsible(
     }
 
 
-def feishu_in_app_url(url: str) -> str:
-    """包一层飞书 AppLink，使卡片链接在飞书内置浏览器打开而非跳出到系统浏览器。"""
+def feishu_in_app_url(url: str, *, app_id: str | None = None) -> str:
+    """包一层飞书 AppLink。
+
+    配置了 ``app_id`` 时走 ``web_app/open`` 直接拉起内部「网页应用」容器（避免外链拦截页）；
+    未配置时回退 ``web_url/open`` 在飞书内置浏览器打开。
+    """
+    aid = (
+        app_id
+        if app_id is not None
+        else (_FEISHU_APP_ID or os.environ.get("FEISHU_APP_ID", ""))
+    ).strip()
+    if aid:
+        return (
+            "https://applink.feishu.cn/client/web_app/open"
+            f"?appId={quote(aid, safe='')}&mode=appCenter&lk_target_url={quote(url, safe='')}"
+        )
     return (
         "https://applink.feishu.cn/client/web_url/open"
         f"?mode=appCenter&url={quote(url, safe='')}"

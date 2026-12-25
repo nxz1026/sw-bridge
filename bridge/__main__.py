@@ -15,12 +15,14 @@ import argparse
 import contextlib
 import signal
 import asyncio
+import json
 import logging
 import os
 import sys
 from pathlib import Path
 
 from bridge.config import Config, as_redacted, load, validate
+from bridge.core import card_ui
 from bridge.core.models import Media, Reply
 from bridge.core.actions import Catalog, build_action_handler
 from bridge.core.runner import Runner, build_handler
@@ -32,6 +34,41 @@ logger = logging.getLogger("bridge")
 DEFAULT_LARK_CLI = (
     "/home/ubuntu/.dsh/profiles/web/node_modules/@larksuite/cli/bin/lark-cli"
 )
+
+
+def _resolve_feishu_app_id(cfg: Config) -> str:
+    """优先取 bridge.toml / FEISHU_APP_ID；否则从本机 lark-cli 配置读取 profile 对应 appId。"""
+    if cfg.feishu.app_id:
+        return cfg.feishu.app_id.strip()
+    profile = (cfg.feishu.profile or "").strip()
+    if not profile:
+        return ""
+    for p in (
+        Path.home() / ".lark-cli" / "config.json",
+        Path.home() / ".lark-cli" / "profiles.json",
+        Path.home() / ".config" / "lark-cli" / "config.json",
+    ):
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        apps = data.get("apps") or data.get("profiles") or []
+        if isinstance(apps, list):
+            for entry in apps:
+                if isinstance(entry, dict) and (entry.get("name") == profile or entry.get("profile") == profile):
+                    aid = str(entry.get("appId") or entry.get("app_id") or "").strip()
+                    if aid:
+                        return aid
+        elif isinstance(apps, dict) and isinstance(apps.get(profile), dict):
+            entry = apps[profile]
+            aid = str(entry.get("appId") or entry.get("app_id") or "").strip()
+            if aid:
+                return aid
+    return ""
 
 
 def _setup_logging(level: str) -> None:
@@ -287,6 +324,11 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
             files_detail=files_detail,
         )
         await notify(adapter_name, chat_id, Reply(f"暂存素材已全部归档至 {project}/{activity}", card=card))
+
+    app_id = _resolve_feishu_app_id(cfg)
+    card_ui.set_feishu_app_id(app_id)
+    if app_id:
+        logger.info("飞书网页应用 AppLink 已启用：app_id=%s", app_id)
 
     catalog = Catalog(_uploader(cfg))
     handler = _make_handler(

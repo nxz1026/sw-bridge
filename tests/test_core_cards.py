@@ -75,3 +75,35 @@ def test_text_and_voice_forward_to_copilot(tmp_path):
     )
     assert r2 is not None and "帮我生成重阳活动计划书" in r2.text
     assert calls[1] == ("帮我生成重阳活动计划书", "sess-1", "A社区", "11-重阳")
+
+
+def test_feishu_in_app_url_uses_web_app_open_when_app_id_configured(monkeypatch):
+    from bridge.config import load
+    from bridge.core import card_ui
+
+    target = "https://shegong.me/app/?feishu_login=t1#/m/units/unt_123"
+    monkeypatch.delenv("FEISHU_APP_ID", raising=False)
+    card_ui.set_feishu_app_id("")
+    try:
+        # 未配置时回退 web_url/open
+        fb = card_ui.feishu_in_app_url(target)
+        assert fb.startswith("https://applink.feishu.cn/client/web_url/open?mode=appCenter&url=")
+        assert unquote(fb.split("url=", 1)[1]) == target
+
+        # 显式传入 app_id 走 web_app/open
+        direct = card_ui.feishu_in_app_url(target, app_id="cli_test123")
+        assert direct.startswith("https://applink.feishu.cn/client/web_app/open?appId=cli_test123&mode=appCenter&lk_target_url=")
+        assert unquote(direct.split("lk_target_url=", 1)[1]) == target
+
+        # 全局 set_feishu_app_id 生效
+        card_ui.set_feishu_app_id("cli_global999")
+        glob = card_ui.feishu_in_app_url(target)
+        assert "web_app/open?appId=cli_global999&" in glob
+        assert unquote(glob.split("lk_target_url=", 1)[1]) == target
+
+        # FEISHU_APP_ID 环境变量覆盖 config
+        monkeypatch.setenv("FEISHU_APP_ID", "cli_env888")
+        cfg = load(path="/nonexistent-bridge.toml")
+        assert cfg.feishu.app_id == "cli_env888"
+    finally:
+        card_ui.set_feishu_app_id("")

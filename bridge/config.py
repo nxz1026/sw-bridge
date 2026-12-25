@@ -61,6 +61,7 @@ class FeishuConfig:
     enabled: bool = True
     transport: str = "long"
     profile: str = "lark-bridge"
+    app_id: str = ""
     chats: list[str] = field(default_factory=list)
     allow_from: list[str] = field(default_factory=list)
     default_notify_chat: str = ""
@@ -199,6 +200,7 @@ def load(path: str | None = None) -> Config:
         transport=_text(feishu_raw, "transport", "FEISHU_TRANSPORT", "long").lower()
         or "long",
         profile=_text(feishu_raw, "profile", "FEISHU_PROFILE", "lark-bridge"),
+        app_id=_text(feishu_raw, "app_id", "FEISHU_APP_ID"),
         chats=_items(feishu_raw, "chats", "FEISHU_CHATS"),
         allow_from=_items(feishu_raw, "allow_from", "FEISHU_ALLOW_FROM"),
         default_notify_chat=_text(
