@@ -209,10 +209,10 @@ class FeishuAdapter(Adapter):
                 value = json.loads(raw_value)
             except json.JSONDecodeError:
                 value = {}
-        act = str(value.get("act") or data.get("action_name") or "")
+        act = str(value.get("act") or value.get("action") or data.get("action_name") or "")
         if not act:
             return None
-        choice = data.get("option") or value.get("name") or data.get("input_value") or ""
+        choice = data.get("option") or value.get("name") or value.get("value") or data.get("input_value") or ""
         return ActionEvent(
             adapter=self.name,
             chat_id=str(data.get("chat_id") or ""),

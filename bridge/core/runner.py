@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as _dt
+import inspect
 import logging
 from typing import Any, Callable
 
@@ -42,10 +43,11 @@ def _render_status(session: Any) -> str:
 
 def _status_reply(session: Any, *, note: str | None = None) -> Reply:
     text = (note + "\n\n" if note else "") + _render_status(session)
+    uid = getattr(session, "unit_id", None) or ""
     return Reply(
         text,
-        card=cards.status_card(project=session.project, activity=session.activity),
-        data={"kind": "status", "project": session.project, "activity": session.activity},
+        card=cards.status_card(project=session.project, activity=session.activity, unit_id=uid),
+        data={"kind": "status", "project": session.project, "activity": session.activity, "unit_id": uid or None},
     )
 
 
@@ -61,6 +63,8 @@ def _upload_reply(reply: Reply) -> Reply:
         activity=d.get("activity"),
         renamed=str(d.get("renamed") or ""),
         subdir=str(d.get("subdir") or ""),
+        detail=str(d.get("detail") or ""),
+        unit_id=str(d.get("unit_id") or ""),
     )
     return reply
 
@@ -171,24 +175,36 @@ def build_handler(
         if dry_run or uploader is None or not hasattr(uploader, "copilot_chat"):
             return Reply(f"[演练] Copilot ← {clean}")
         key = (msg.adapter, msg.chat_id)
-        resp = await _resolve(
-            uploader.copilot_chat(
-                clean,
-                session_id=copilot_sessions.get(key),
-                active_project=project,
-                active_activity=activity,
-            )
-        )
+        cp_kwargs: dict[str, Any] = {
+            "session_id": copilot_sessions.get(key),
+            "active_project": project,
+            "active_activity": activity,
+        }
+        uid = getattr(session, "unit_id", None)
+        if uid:
+            try:
+                sig = inspect.signature(uploader.copilot_chat)
+                if "active_unit_id" in sig.parameters:
+                    cp_kwargs["active_unit_id"] = uid
+            except (TypeError, ValueError):
+                pass
+        resp = await _resolve(uploader.copilot_chat(clean, **cp_kwargs))
         resp = resp if isinstance(resp, dict) else {}
         sid = str(resp.get("session_id") or "").strip()
         if sid:
             copilot_sessions[key] = sid
         new_p = str(resp.get("active_project") or "").strip()
         new_a = str(resp.get("active_activity") or "").strip()
+        new_u = str(resp.get("active_unit_id") or "").strip()
         if new_p and new_p != "共享参考资料":
             session.project = new_p
             if new_a:
                 session.activity = new_a
+            if new_u:
+                session.unit_id = new_u
+            sessions.touch(msg.adapter, msg.chat_id)
+        elif new_u:
+            session.unit_id = new_u
             sessions.touch(msg.adapter, msg.chat_id)
         reply_text = str(resp.get("reply") or "").strip() or "已处理。"
         title = "🎤 语音已转达 AI 副驾" if from_voice else "AI 助手回复"
@@ -390,6 +406,7 @@ async def _handle_media(
 ) -> Reply:
     getter = _media_downloader(msg, download)
     replies: list[Reply] = []
+    uid = getattr(session, "unit_id", None) or None
     for media in msg.media:
         data = await _resolve(getter(media))
         if media.kind == "image":
@@ -402,7 +419,14 @@ async def _handle_media(
                 )
                 continue
             replies.append(
-                await image_flow.run(data, project=project, activity=activity, shot_date=_today(), filename=media.name or "")
+                await image_flow.run(
+                    data,
+                    project=project,
+                    activity=activity,
+                    shot_date=_today(),
+                    filename=media.name or "",
+                    unit_id=uid,
+                )
             )
         else:
             if not project:
@@ -413,7 +437,15 @@ async def _handle_media(
                     )
                 )
                 continue
-            replies.append(await file_flow.run(media.name or "文件", data, project=project, activity=activity))
+            replies.append(
+                await file_flow.run(
+                    media.name or "文件",
+                    data,
+                    project=project,
+                    activity=activity,
+                    unit_id=uid,
+                )
+            )
 
     text = "\n\n".join(r.text for r in replies)
     if len(replies) == 1:
@@ -428,6 +460,7 @@ async def _handle_media(
             file_name=f"共 {len(replies)} 个",
             project=(replies[0].data.get("project") or "") if replies else "",
             activity=replies[0].data.get("activity") if replies else None,
+            unit_id=uid or "",
             lines=[f"• {r.data.get('renamed') or r.data.get('file_name') or '文件'}" for r in replies],
         ),
     )

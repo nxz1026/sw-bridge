@@ -24,25 +24,51 @@ log = logging.getLogger("sw.bridge.actions")
 # 清单短缓存：卡片反复点开不该每次都打 API，但必须有上限。
 DEFAULT_TTL = 60.0
 
+_ACT_ALIASES = {
+    "pick_project": "project",
+    "pick_activity": "activity",
+    "open_menu": "menu",
+    "gen_brief": "generate_brief",
+    "refresh_catalog": "refresh",
+    "stash_public_kb": "ingest_public_kb",
+}
+
+
+def _unit_label(u: dict[str, Any]) -> str:
+    title = str(u.get("title") or "").strip()
+    seq = u.get("seq_no")
+    if isinstance(seq, int) and seq > 0 and title and not title.startswith(f"{seq:02d}-"):
+        return f"{seq:02d}-{title}"
+    return title or str(u.get("id") or "")
+
 
 class Catalog:
-    """项目 / 活动清单的取数口（测试里可以换成假实现）。
-
-    缓存 60 秒后自动过期；``refresh=True`` 立即重取。之前这里是无上限的
-    进程内缓存，2026-12-11 现场：桥接连续跑了 1 天 16 小时，工作台里新建/
-    改名/删除的活动一直不反映到飞书下拉框。
-    """
+    """项目 / 活动清单的取数口（优先走 /api/v7/*，并缓存不可变 project_id / unit_id）。"""
 
     def __init__(self, client: Any, *, ttl: float = DEFAULT_TTL) -> None:
         self.client = client
         self.ttl = float(ttl)
         self._projects: dict[str, list[str]] = {}
         self._projects_at: dict[str, float] = {}
+        self._project_ids: dict[tuple[str, str], str] = {}
         self._activities: dict[tuple[str, str], list[str]] = {}
         self._activities_at: dict[tuple[str, str], float] = {}
+        self._unit_ids: dict[tuple[str, str, str], str] = {}
 
     def _stale(self, built_at: float) -> bool:
         return time.monotonic() - built_at >= self.ttl
+
+    def project_id_of(self, project: str | None) -> str | None:
+        if not project:
+            return None
+        oid = FEISHU_OPEN_ID.get() or ""
+        return self._project_ids.get((oid, project))
+
+    def unit_id_of(self, project: str | None, activity: str | None) -> str | None:
+        if not project or not activity:
+            return None
+        oid = FEISHU_OPEN_ID.get() or ""
+        return self._unit_ids.get((oid, project, activity))
 
     async def projects(self, *, refresh: bool = False) -> list[str]:
         oid = FEISHU_OPEN_ID.get() or ""
@@ -54,10 +80,29 @@ class Catalog:
         ):
             return cached
         try:
-            rows = [
-                p for p in await self.client.projects()
-                if p and p != "共享参考资料"
-            ]
+            rows: list[str] = []
+            if hasattr(self.client, "v7_list_projects"):
+                try:
+                    v7_items = await self.client.v7_list_projects()
+                    for item in v7_items or []:
+                        name = str(item.get("name") or "").strip()
+                        pid = str(item.get("id") or "").strip()
+                        if name and pid and name != "共享参考资料":
+                            rows.append(name)
+                            self._project_ids[(oid, name)] = pid
+                except SwApiError as exc:
+                    if exc.status_code == 403:
+                        raise
+                    log.warning("v7 项目清单失败，降级旧接口：%s", exc)
+                    rows = []
+                except Exception:  # noqa: BLE001
+                    log.warning("v7 项目清单异常，降级旧接口", exc_info=True)
+                    rows = []
+            if not rows:
+                rows = [
+                    p for p in await self.client.projects()
+                    if p and p != "共享参考资料"
+                ]
             self._projects[oid] = rows
             log.info("刷新项目清单：%d 个", len(rows))
         except SwApiError as exc:
@@ -86,7 +131,25 @@ class Catalog:
         ):
             return cached
         try:
-            rows = list(await self.client.activities(project))
+            rows: list[str] = []
+            pid = self._project_ids.get((oid, project))
+            if pid and hasattr(self.client, "v7_list_units"):
+                try:
+                    units = await self.client.v7_list_units(pid)
+                    for u in units or []:
+                        uid = str(u.get("id") or "").strip()
+                        label = _unit_label(u)
+                        if uid and label:
+                            rows.append(label)
+                            self._unit_ids[(oid, project, label)] = uid
+                            raw_title = str(u.get("title") or "").strip()
+                            if raw_title:
+                                self._unit_ids[(oid, project, raw_title)] = uid
+                except Exception:  # noqa: BLE001
+                    log.warning("v7 服务单元清单异常，降级旧接口：%s", project, exc_info=True)
+                    rows = []
+            if not rows:
+                rows = list(await self.client.activities(project))
             self._activities[key] = rows
             log.info("刷新活动清单：%s → %d 个", project, len(rows))
         except Exception:  # noqa: BLE001 - 失败时保留上一次的好清单
@@ -245,7 +308,8 @@ def build_action_handler(
 
     async def _handle_inner(event: ActionEvent) -> Reply | None:
         if True:
-            act = (event.act or "").strip()
+            raw_act = (event.act or "").strip()
+            act = _ACT_ALIASES.get(raw_act, raw_act)
             projects = await catalog.projects()
 
             if act == "project":
@@ -259,9 +323,10 @@ def build_action_handler(
                             hint="点卡片上的按钮重新选。",
                         ),
                     )
-                sessions.set_project(event.adapter, event.chat_id, name)
+                pid = catalog.project_id_of(name) if hasattr(catalog, "project_id_of") else None
+                sessions.set_project(event.adapter, event.chat_id, name, project_id=pid)
                 # 换项目必须清活动，否则会带着旧活动的归属上传
-                sessions.set_activity(event.adapter, event.chat_id, "")
+                sessions.set_activity(event.adapter, event.chat_id, "", unit_id=None)
                 activities = await catalog.activities(name)
                 return _reply_with(
                     sessions, event, catalog, projects, activities,
@@ -290,7 +355,8 @@ def build_action_handler(
                             hint="用下拉重新选。",
                         ),
                     )
-                sessions.set_activity(event.adapter, event.chat_id, name)
+                uid = catalog.unit_id_of(project, name) if hasattr(catalog, "unit_id_of") else None
+                sessions.set_activity(event.adapter, event.chat_id, name, unit_id=uid)
                 stashed_items = inbox.pop_all(event.adapter, event.chat_id) if inbox is not None else []
                 if stashed_items and flush_inbox is not None:
                     import asyncio
@@ -465,6 +531,8 @@ def build_action_handler(
                 import asyncio
 
                 project, activity = _current(sessions, event)
+                session = sessions.get(event.adapter, event.chat_id)
+                uid = getattr(session, "unit_id", None) or ""
                 if not project or not activity:
                     return Reply(
                         "先选好项目和活动再生成简报",
@@ -478,6 +546,21 @@ def build_action_handler(
                     return Reply(
                         "未配置社工 API 客户端",
                         card=cards.error_card(message="uploader not configured"),
+                    )
+                if uid and hasattr(uploader, "v7_run_pack"):
+                    pack_resp = await uploader.v7_run_pack(uid, "post_pack")
+                    res = (pack_resp or {}).get("result") if isinstance(pack_resp, dict) else {}
+                    login_tok = await _issue_login_token(FEISHU_OPEN_ID.get() or None)
+                    return Reply(
+                        f"已为 {project}/{activity} 生成简报与总结包",
+                        card=cards.brief_card(
+                            project=project,
+                            activity=activity,
+                            result=res if isinstance(res, dict) else {},
+                            unit_id=uid,
+                            login_token=login_tok,
+                        ),
+                        data={"kind": "brief_done", "unit_id": uid, "project": project, "activity": activity, "result": res},
                     )
                 submitted = await uploader.run_brief_async(project, activity, with_images=True)
                 task_id = str((submitted or {}).get("task_id") or "")
@@ -501,6 +584,8 @@ def build_action_handler(
 
             if act == "check_missing":
                 project, activity = _current(sessions, event)
+                session = sessions.get(event.adapter, event.chat_id)
+                uid = getattr(session, "unit_id", None) or ""
                 if not project or not activity:
                     return Reply(
                         "先选好项目和活动再查缺件",
@@ -515,6 +600,21 @@ def build_action_handler(
                         "未配置社工 API 客户端",
                         card=cards.error_card(message="uploader not configured"),
                     )
+                if uid and hasattr(uploader, "v7_get_unit"):
+                    ws = await uploader.v7_get_unit(uid)
+                    aud = (ws or {}).get("audit") if isinstance(ws, dict) else {}
+                    login_tok = await _issue_login_token(FEISHU_OPEN_ID.get() or None)
+                    return Reply(
+                        f"已完成 {project}/{activity} 体检核对",
+                        card=cards.missing_card(
+                            project=project,
+                            activity=activity,
+                            check_result=aud if isinstance(aud, dict) else {},
+                            unit_id=uid,
+                            login_token=login_tok,
+                        ),
+                        data={"kind": "missing", "unit_id": uid, "project": project, "activity": activity, "check": aud},
+                    )
                 chk = await uploader.check_activity(project, activity)
                 return Reply(
                     f"已完成 {project}/{activity} 缺件核对",
@@ -524,6 +624,8 @@ def build_action_handler(
 
             if act == "submit_review":
                 project, activity = _current(sessions, event)
+                session = sessions.get(event.adapter, event.chat_id)
+                uid = getattr(session, "unit_id", None) or ""
                 if not project or not activity:
                     return Reply(
                         "先选好项目和活动再提交督导审阅",
@@ -537,6 +639,33 @@ def build_action_handler(
                     return Reply(
                         "未配置社工 API 客户端",
                         card=cards.error_card(message="uploader not configured"),
+                    )
+                if uid and hasattr(uploader, "v7_submit_workflow"):
+                    try:
+                        res = await uploader.v7_submit_workflow(uid, action="submit")
+                    except SwApiError as exc:
+                        if exc.status_code == 409:
+                            return Reply(
+                                f"提交被红灯拦截：{exc.message}",
+                                card=cards.problem_card(
+                                    title="存在未解除红灯，暂不能提交",
+                                    message=exc.message,
+                                    hint="请先补齐红灯材料或前往工作台处理。",
+                                ),
+                            )
+                        raise
+                    unit_res = (res or {}).get("unit") if isinstance(res, dict) else {}
+                    login_tok = await _issue_login_token(FEISHU_OPEN_ID.get() or None)
+                    return Reply(
+                        f"已提交 {project}/{activity} 督导审阅",
+                        card=cards.workflow_card(
+                            project=project,
+                            activity=activity,
+                            workflow=unit_res if isinstance(unit_res, dict) else {"status": "submitted"},
+                            unit_id=uid,
+                            login_token=login_tok,
+                        ),
+                        data={"kind": "workflow", "unit_id": uid, "project": project, "activity": activity, "result": res},
                     )
                 res = await uploader.submit_workflow(project, activity, ai_precheck=True)
                 wf = res.get("workflow") if isinstance(res, dict) and isinstance(res.get("workflow"), dict) else (res or {})

@@ -171,6 +171,17 @@ def _act_url(
     )
 
 
+def _mobile_unit_url(
+    public_url: str,
+    unit_id: str,
+    *,
+    login_token: str = "",
+) -> str:
+    base = public_url.rstrip("/")
+    query = f"?feishu_login={quote(login_token, safe='')}" if login_token else ""
+    return f"{base}/app/{query}#/m/units/{quote(str(unit_id), safe='')}"
+
+
 def card(
     *,
     title: str,

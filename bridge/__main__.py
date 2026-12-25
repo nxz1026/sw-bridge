@@ -205,17 +205,25 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
 
     async def flush_inbox(adapter_name: str, chat_id: str, project: str, activity: str, items) -> None:
         up = _uploader(cfg)
+        session = sessions.get(adapter_name, chat_id)
+        unit_id = getattr(session, "unit_id", None) or None
         img_flow = ImageFlow(ocr=_ocr(), uploader=up, dry_run=dry_run)
         f_flow = FileFlow(uploader=up, dry_run=dry_run)
         saved = skipped = notes = failed = 0
         activity_photos = material_photos = invoices = 0
+        invoice_amount = 0.0
         files_detail: list[str] = []
         adapter = by_name.get(adapter_name)
         for it in items:
             try:
                 if it.kind == "image":
                     r = await img_flow.run(
-                        it.data, project=project, activity=activity, shot_date=_today(), filename=it.name or ""
+                        it.data,
+                        project=project,
+                        activity=activity,
+                        shot_date=_today(),
+                        filename=it.name or "",
+                        unit_id=unit_id,
                     )
                     rdata = r.data or {}
                     res = rdata.get("result") or {}
@@ -227,6 +235,10 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
                         saved += 1
                         if cat == "invoice":
                             invoices += 1
+                            try:
+                                invoice_amount += float(rdata.get("invoice_amount") or 0.0)
+                            except (TypeError, ValueError):
+                                pass
                             if renamed:
                                 files_detail.append(f"[发票] {renamed}")
                         elif cat == "material":
@@ -240,15 +252,27 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
                 elif it.kind == "text":
                     txt = it.data.decode("utf-8", errors="replace").strip()
                     if txt:
-                        await up.add_field_note(project, activity, txt, source="feishu_voice")
+                        if unit_id and hasattr(up, "v7_ingest_inbox"):
+                            await up.v7_ingest_inbox(unit_id, raw_text=txt, auto_apply=True)
+                        else:
+                            await up.add_field_note(project, activity, txt, source="feishu_voice")
                         notes += 1
                 elif it.kind == "audio" and adapter is not None and hasattr(adapter, "transcribe"):
                     txt = await adapter.transcribe(it.data)
                     if txt:
-                        await up.add_field_note(project, activity, txt, source="feishu_voice")
+                        if unit_id and hasattr(up, "v7_ingest_inbox"):
+                            await up.v7_ingest_inbox(unit_id, raw_text=txt, auto_apply=True)
+                        else:
+                            await up.add_field_note(project, activity, txt, source="feishu_voice")
                         notes += 1
                 elif it.kind == "file":
-                    await f_flow.run(it.name or "文件", it.data, project=project, activity=activity)
+                    await f_flow.run(
+                        it.name or "文件",
+                        it.data,
+                        project=project,
+                        activity=activity,
+                        unit_id=unit_id,
+                    )
                     saved += 1
                     if it.name:
                         files_detail.append(f"[文档] {it.name}")
@@ -265,6 +289,8 @@ async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) 
             activity_photos=activity_photos,
             material_photos=material_photos,
             invoices=invoices,
+            invoice_amount=invoice_amount,
+            unit_id=unit_id or "",
             files_detail=files_detail,
         )
         await notify(adapter_name, chat_id, Reply(f"暂存素材已全部归档至 {project}/{activity}", card=card))

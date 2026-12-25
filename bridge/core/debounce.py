@@ -55,6 +55,8 @@ class PhotoBatchBuffer:
             activity_photos=batch["activity_photos"],
             material_photos=batch["material_photos"],
             invoices=batch["invoices"],
+            invoice_amount=batch.get("invoice_amount", 0.0),
+            unit_id=batch.get("unit_id", ""),
             files_detail=batch["files_detail"],
         )
         txt = (
@@ -113,22 +115,30 @@ class PhotoBatchBuffer:
             b = {
                 "project": project,
                 "activity": activity,
+                "unit_id": str(data.get("unit_id") or ""),
                 "saved": 0,
                 "skipped": 0,
                 "failed": 0,
                 "activity_photos": 0,
                 "material_photos": 0,
                 "invoices": 0,
+                "invoice_amount": 0.0,
                 "files_detail": [],
                 "task": None,
             }
             self.photo_batches[key] = b
+        elif data.get("unit_id") and not b.get("unit_id"):
+            b["unit_id"] = str(data.get("unit_id") or "")
         if skipped:
             b["skipped"] += 1
         elif ok:
             b["saved"] += 1
             if cat == "invoice":
                 b["invoices"] += 1
+                try:
+                    b["invoice_amount"] += float(data.get("invoice_amount") or 0.0)
+                except (TypeError, ValueError):
+                    pass
                 if renamed:
                     b["files_detail"].append(f"[发票] {renamed}")
             elif cat == "material":

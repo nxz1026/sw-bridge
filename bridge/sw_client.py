@@ -651,6 +651,7 @@ class SocialWorkClient:
         session_id: str | None = None,
         active_project: str | None = None,
         active_activity: str | None = None,
+        active_unit_id: str | None = None,
         feishu_open_id: str | None = None,
     ) -> dict[str, Any]:
         """统一转发自由文本/语音转写文字到主服务端 Copilot（非流式 JSON）。"""
@@ -661,10 +662,140 @@ class SocialWorkClient:
             body["active_project"] = active_project
         if active_activity is not None:
             body["active_activity"] = active_activity
+        if active_unit_id is not None:
+            body["active_unit_id"] = active_unit_id
         return await self._request(
             "POST",
             "/api/copilot/chat",
             json=body,
+            feishu_open_id=feishu_open_id,
+        )
+
+    # ------------------------------------------------------------------
+    # v7 领域模型 API（/api/v7/*）：不可变 project_id / unit_id 与统一收件箱
+    # ------------------------------------------------------------------
+    async def v7_list_projects(
+        self, *, feishu_open_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """列出当前用户有权限的 v7 项目（排除公共知识库「共享参考资料」）。"""
+        data = await self._request(
+            "GET", "/api/v7/projects", feishu_open_id=feishu_open_id
+        )
+        items = data.get("items") or []
+        return [
+            p for p in items
+            if isinstance(p, dict)
+            and p.get("id")
+            and p.get("name") != "共享参考资料"
+        ]
+
+    async def v7_list_units(
+        self, project_id: str, *, feishu_open_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """列出项目下的 v7 服务单元（活动 / 小组 / 小节 / 个案）。"""
+        seg = quote(str(project_id), safe="")
+        data = await self._request(
+            "GET",
+            f"/api/v7/projects/{seg}/units",
+            feishu_open_id=feishu_open_id,
+        )
+        items = data.get("items") or []
+        return [u for u in items if isinstance(u, dict) and u.get("id")]
+
+    async def v7_get_unit(
+        self, unit_id: str, *, feishu_open_id: str | None = None
+    ) -> dict[str, Any]:
+        """获取单个 v7 服务单元工作台聚合详情（事实卡 / 交付物 / 红黄灯体检）。"""
+        seg = quote(str(unit_id), safe="")
+        return await self._request(
+            "GET",
+            f"/api/v7/units/{seg}",
+            feishu_open_id=feishu_open_id,
+        )
+
+    async def v7_ingest_inbox(
+        self,
+        unit_id: str,
+        *,
+        files: Iterable[PhotoFile | str | os.PathLike[str]] | None = None,
+        raw_text: str = "",
+        auto_apply: bool = True,
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """统一投喂 v7 服务单元收件箱（支持多文件 multipart 或纯文本 JSON）。"""
+        seg = quote(str(unit_id), safe="")
+        path = f"/api/v7/units/{seg}/inbox"
+        form_files: list[tuple[str, PhotoFile]] = []
+        if files:
+            for item in files:
+                filename, content, content_type = _coerce_photo_file(item)
+                form_files.append(("files", (filename, content, content_type)))
+        if form_files:
+            data: dict[str, str] = {"auto_apply": "true" if auto_apply else "false"}
+            if raw_text and raw_text.strip():
+                data["raw_text"] = raw_text.strip()
+            return await self._request(
+                "POST",
+                path,
+                data=data,
+                files=form_files,
+                feishu_open_id=feishu_open_id,
+            )
+        return await self._request(
+            "POST",
+            path,
+            json={"raw_text": (raw_text or "").strip(), "auto_apply": bool(auto_apply)},
+            feishu_open_id=feishu_open_id,
+        )
+
+    async def v7_run_pack(
+        self,
+        unit_id: str,
+        pack_kind: str = "post_pack",
+        *,
+        de_ai: bool = True,
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """触发 v7 三脉冲材料包生成（pre_pack / post_pack / finance_pack / case_pack）。"""
+        seg_u = quote(str(unit_id), safe="")
+        seg_p = quote(str(pack_kind), safe="")
+        return await self._request(
+            "POST",
+            f"/api/v7/units/{seg_u}/packs/{seg_p}",
+            json={"de_ai": bool(de_ai)},
+            feishu_open_id=feishu_open_id,
+        )
+
+    async def v7_submit_workflow(
+        self,
+        unit_id: str,
+        *,
+        action: str = "submit",
+        note: str = "",
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """推动 v7 服务单元督导审阅状态流转。"""
+        seg = quote(str(unit_id), safe="")
+        return await self._request(
+            "POST",
+            f"/api/v7/units/{seg}/workflow",
+            json={"action": action, "note": note},
+            feishu_open_id=feishu_open_id,
+        )
+
+    async def v7_tag_asset(
+        self,
+        asset_id: str,
+        matched_items: list[str],
+        *,
+        feishu_open_id: str | None = None,
+    ) -> dict[str, Any]:
+        """为 v7 图片资产打上报销物资标签。"""
+        seg = quote(str(asset_id), safe="")
+        return await self._request(
+            "PATCH",
+            f"/api/v7/assets/{seg}/tags",
+            json={"matched_items": [str(x) for x in matched_items if str(x).strip()]},
             feishu_open_id=feishu_open_id,
         )
 

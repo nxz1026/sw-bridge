@@ -29,6 +29,8 @@ DEFAULT_SESSION_TTL_SECONDS = 4 * 3600
 class Session:
     project: str | None = None
     activity: str | None = None
+    project_id: str | None = None
+    unit_id: str | None = None
     updated_at: float = 0.0
 
 
@@ -67,15 +69,39 @@ class SessionStore:
             self._sessions[key] = session
         return session
 
-    def set_project(self, adapter: str, chat_id: str, project: str) -> Session:
+    def set_project(
+        self,
+        adapter: str,
+        chat_id: str,
+        project: str,
+        *,
+        project_id: str | None = None,
+    ) -> Session:
         session = self.get(adapter, chat_id)
+        if session.project != project and project_id is None:
+            session.project_id = None
+        else:
+            session.project_id = project_id
         session.project = project
         session.updated_at = time.time()
         self.save()
         return session
 
-    def set_activity(self, adapter: str, chat_id: str, activity: str) -> Session:
+    def set_activity(
+        self,
+        adapter: str,
+        chat_id: str,
+        activity: str,
+        *,
+        unit_id: str | None = None,
+    ) -> Session:
         session = self.get(adapter, chat_id)
+        if not activity:
+            session.unit_id = None
+        elif unit_id is not None:
+            session.unit_id = unit_id
+        elif session.activity != activity:
+            session.unit_id = None
         session.activity = activity
         session.updated_at = time.time()
         self.save()
@@ -120,6 +146,10 @@ class SessionStore:
                 item["project"] = session.project
             if session.activity is not None:
                 item["activity"] = session.activity
+            if session.project_id is not None:
+                item["project_id"] = session.project_id
+            if session.unit_id is not None:
+                item["unit_id"] = session.unit_id
             sessions[key] = item
             if session.updated_at:
                 session_ts[key] = session.updated_at
@@ -168,10 +198,14 @@ class SessionStore:
                     continue
                 project = item.get("project")
                 activity = item.get("activity")
+                project_id = item.get("project_id")
+                unit_id = item.get("unit_id")
                 ts_val = session_ts.get(key) if isinstance(session_ts, dict) else None
                 self._sessions[str(key)] = Session(
                     project=project if isinstance(project, str) else None,
                     activity=activity if isinstance(activity, str) else None,
+                    project_id=project_id if isinstance(project_id, str) else None,
+                    unit_id=unit_id if isinstance(unit_id, str) else None,
                     updated_at=float(ts_val) if isinstance(ts_val, (int, float)) else 0.0,
                 )
             for key, pos in read_pos.items():

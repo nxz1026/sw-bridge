@@ -141,6 +141,29 @@ async def _remote_classify(
     return result if isinstance(result, dict) else {}
 
 
+def _extract_invoice_amount(meta: dict[str, Any]) -> float:
+    for key in ("amount", "total_amount", "invoice_amount"):
+        val = meta.get(key)
+        if val in (None, ""):
+            continue
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            continue
+    return 0.0
+
+
+def _map_detected_kind(detected: str, fallback: str) -> str:
+    d = (detected or "").strip().lower()
+    if "invoice" in d or "receipt" in d or "发票" in d or "收据" in d:
+        return "invoice"
+    if "material" in d or "物资" in d or "物料" in d:
+        return "material"
+    if "photo" in d or "activity" in d or "活动" in d:
+        return "activity"
+    return fallback
+
+
 class ImageFlow:
     def __init__(self, *, ocr: Any, uploader: Any, dry_run: bool = False) -> None:
         self.ocr = ocr
@@ -155,7 +178,44 @@ class ImageFlow:
         activity: str,
         shot_date: str,
         filename: str = "",
+        unit_id: str | None = None,
     ) -> Reply:
+        if unit_id and hasattr(self.uploader, "v7_ingest_inbox") and not self.dry_run:
+            upload_name = Path(filename or "").name or f"{shot_date}_现场图片.jpg"
+            resp = await _call(
+                self.uploader.v7_ingest_inbox(
+                    unit_id,
+                    files=[(upload_name, media_bytes, _content_type(upload_name))],
+                    auto_apply=True,
+                )
+            )
+            resp = resp if isinstance(resp, dict) else {}
+            items = resp.get("items") or []
+            first = items[0] if (isinstance(items, list) and items and isinstance(items[0], dict)) else {}
+            detected = str(first.get("detected_kind") or "")
+            meta = first.get("extracted_meta") if isinstance(first.get("extracted_meta"), dict) else {}
+            category = _map_detected_kind(detected, "activity")
+            invoice_amount = _extract_invoice_amount(meta)
+            detail = f"识别类型：`{detected or category}`"
+            if invoice_amount > 0:
+                detail += f"（金额 ¥{invoice_amount:.2f}）"
+            return Reply(
+                f"已入库至收件箱：{upload_name}\n项目：{project}\n活动：{activity}\n{detail}",
+                data={
+                    "ok": True,
+                    "kind": "image",
+                    "category": category,
+                    "detected_kind": detected,
+                    "invoice_amount": invoice_amount,
+                    "renamed": upload_name,
+                    "project": project,
+                    "activity": activity,
+                    "unit_id": unit_id,
+                    "detail": detail,
+                    "result": resp,
+                },
+            )
+
         text = await _maybe_thread(self.ocr.recognize_text, media_bytes)
         text = (text or "").strip()
         name = make_photo_name(
@@ -249,11 +309,45 @@ class FileFlow:
         *,
         project: str,
         activity: str | None,
+        unit_id: str | None = None,
     ) -> Reply:
         name = Path(filename or "").name or "文件"
         ext = Path(name).suffix.lower()
         if ext not in self.ALLOWED_EXTS:
             return Reply(f"不支持的文件类型：{ext or '（无扩展名）'}")
+
+        if unit_id and hasattr(self.uploader, "v7_ingest_inbox") and not self.dry_run:
+            resp = await _call(
+                self.uploader.v7_ingest_inbox(
+                    unit_id,
+                    files=[(name, data, _content_type(name))],
+                    auto_apply=True,
+                )
+            )
+            resp = resp if isinstance(resp, dict) else {}
+            items = resp.get("items") or []
+            first = items[0] if (isinstance(items, list) and items and isinstance(items[0], dict)) else {}
+            detected = str(first.get("detected_kind") or "")
+            meta = first.get("extracted_meta") if isinstance(first.get("extracted_meta"), dict) else {}
+            invoice_amount = _extract_invoice_amount(meta)
+            detail = f"识别类型：`{detected or 'document'}`"
+            if invoice_amount > 0:
+                detail += f"（金额 ¥{invoice_amount:.2f}）"
+            return Reply(
+                f"文档已入库至收件箱：{name}\n项目：{project}\n活动：{activity}\n{detail}",
+                data={
+                    "ok": True,
+                    "kind": "file",
+                    "file_name": name,
+                    "detected_kind": detected,
+                    "invoice_amount": invoice_amount,
+                    "project": project,
+                    "activity": activity,
+                    "unit_id": unit_id,
+                    "detail": detail,
+                    "result": resp,
+                },
+            )
 
         subdir = ""
         if activity:
