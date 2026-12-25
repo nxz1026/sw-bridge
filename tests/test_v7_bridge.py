@@ -165,7 +165,7 @@ def test_v7_catalog_actions_and_aliases(tmp_path: Path) -> None:
 
         async def v7_submit_workflow(self, unit_id: str, action: str = "submit"):
             if self.block_submit:
-                raise SwApiError("RED_BLOCK", "存在红灯问题", status_code=409)
+                raise SwApiError("AUDIT_RED_LIGHTS", "存在红灯问题", status_code=422)
             return {"unit": {"workflow_stage": "submitted"}}
 
         async def create_feishu_login_token(self, open_id: str) -> str:
@@ -218,7 +218,7 @@ def test_v7_pipeline_runner_and_debounce(tmp_path: Path) -> None:
             self.inbox_calls.append({"unit_id": unit_id, "files": files, "raw_text": raw_text, "auto_apply": auto_apply})
             fname = files[0][0] if files else ""
             if "inv" in fname:
-                return {"items": [{"id": "inb_inv", "detected_kind": "invoice_photo", "extracted_meta": {"amount": 280.0}}]}
+                return {"items": [{"id": "inb_inv", "detected_kind": "invoice_photo", "proposed_action": {"expense_row": {"amount": 280.0}}}]}
             return {"items": [{"id": "inb_doc", "detected_kind": "activity_photo", "extracted_meta": {}}]}
 
         async def copilot_chat(self, message: str, *, session_id=None, active_project=None, active_activity=None, active_unit_id=None):

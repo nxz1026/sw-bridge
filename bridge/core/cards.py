@@ -186,7 +186,7 @@ def bind_prompt_card(*, bind_token: str = "") -> Card:
         _md("当前飞书账号尚未绑定社工工作台账号，绑定后即可使用照片归档、语音速记与 AI 副驾。"),
     ]
     if bind_token:
-        url = feishu_in_app_url(f"https://shegong.me/app/?feishu_bind={bind_token}#/settings/credentials")
+        url = feishu_in_app_url(f"https://shegong.me/app/?feishu_bind={bind_token}#/settings")
         els.append(_url_btn("一键绑定工作台账号", url, btype="primary"))
     else:
         els.append(_md("请在社工工作台「个人中心」完成飞书绑定。"))

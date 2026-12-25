@@ -644,7 +644,7 @@ def build_action_handler(
                     try:
                         res = await uploader.v7_submit_workflow(uid, action="submit")
                     except SwApiError as exc:
-                        if exc.status_code == 409:
+                        if exc.status_code in (409, 422) or exc.code == "AUDIT_RED_LIGHTS":
                             return Reply(
                                 f"提交被红灯拦截：{exc.message}",
                                 card=cards.problem_card(

@@ -117,6 +117,11 @@ def _error_from_response(response: httpx.Response) -> SwApiError:
             hint = str(error.get("hint") or "")
         elif isinstance(error, str) and error:
             message = error
+        elif isinstance(payload.get("detail"), Mapping):
+            detail = payload["detail"]
+            message = str(detail.get("message") or message)
+            if detail.get("code"):
+                code = str(detail["code"])
         elif isinstance(payload.get("detail"), str) and payload["detail"]:
             # 非 /api/sw/* 端点（如通讯录）的错误体是 {"detail": "...", "code": "..."}
             message = payload["detail"]
@@ -779,7 +784,7 @@ class SocialWorkClient:
         return await self._request(
             "POST",
             f"/api/v7/units/{seg}/workflow",
-            json={"action": action, "note": note},
+            json={"action": action, "comment": note},
             feishu_open_id=feishu_open_id,
         )
 

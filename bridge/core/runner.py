@@ -197,6 +197,8 @@ def build_handler(
         new_a = str(resp.get("active_activity") or "").strip()
         new_u = str(resp.get("active_unit_id") or "").strip()
         if new_p and new_p != "共享参考资料":
+            if new_p != session.project and not new_u:
+                session.unit_id = None
             session.project = new_p
             if new_a:
                 session.activity = new_a

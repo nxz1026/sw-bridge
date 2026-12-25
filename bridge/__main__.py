@@ -158,7 +158,6 @@ def _make_handler(
 
 async def _cmd_run(cfg: Config, *, only: str | None, once: bool, dry_run: bool) -> int:
     sessions = _sessions(cfg)
-    clients: list = []
     adapters = build_adapters(cfg, sessions, only=only)
     if not adapters:
         logger.error("没有可启动的适配器，检查 config/bridge.toml")

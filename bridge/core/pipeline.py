@@ -141,15 +141,27 @@ async def _remote_classify(
     return result if isinstance(result, dict) else {}
 
 
-def _extract_invoice_amount(meta: dict[str, Any]) -> float:
-    for key in ("amount", "total_amount", "invoice_amount"):
-        val = meta.get(key)
-        if val in (None, ""):
-            continue
-        try:
-            return float(val)
-        except (TypeError, ValueError):
-            continue
+def _extract_invoice_amount(item: dict[str, Any]) -> float:
+    sources: list[dict[str, Any]] = []
+    pa = item.get("proposed_action")
+    if isinstance(pa, dict):
+        er = pa.get("expense_row")
+        if isinstance(er, dict):
+            sources.append(er)
+        sources.append(pa)
+    em = item.get("extracted_meta")
+    if isinstance(em, dict):
+        sources.append(em)
+    sources.append(item)
+    for src in sources:
+        for key in ("amount", "total_amount", "invoice_amount"):
+            val = src.get(key)
+            if val in (None, ""):
+                continue
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                continue
     return 0.0
 
 
@@ -193,9 +205,8 @@ class ImageFlow:
             items = resp.get("items") or []
             first = items[0] if (isinstance(items, list) and items and isinstance(items[0], dict)) else {}
             detected = str(first.get("detected_kind") or "")
-            meta = first.get("extracted_meta") if isinstance(first.get("extracted_meta"), dict) else {}
             category = _map_detected_kind(detected, "activity")
-            invoice_amount = _extract_invoice_amount(meta)
+            invoice_amount = _extract_invoice_amount(first)
             detail = f"识别类型：`{detected or category}`"
             if invoice_amount > 0:
                 detail += f"（金额 ¥{invoice_amount:.2f}）"
@@ -328,8 +339,7 @@ class FileFlow:
             items = resp.get("items") or []
             first = items[0] if (isinstance(items, list) and items and isinstance(items[0], dict)) else {}
             detected = str(first.get("detected_kind") or "")
-            meta = first.get("extracted_meta") if isinstance(first.get("extracted_meta"), dict) else {}
-            invoice_amount = _extract_invoice_amount(meta)
+            invoice_amount = _extract_invoice_amount(first)
             detail = f"识别类型：`{detected or 'document'}`"
             if invoice_amount > 0:
                 detail += f"（金额 ¥{invoice_amount:.2f}）"
