@@ -22,8 +22,8 @@ def test_max_len_truncates_slug():
 
 
 def test_short_project_drops_noise_words():
-    assert _short_project("B社区保障资金项目") == "B社区"
-    assert _short_project("A社区社区激励资金项目") == "A社区"
+    assert _short_project("B社区保障资金项目") == "B"
+    assert _short_project("A社区社区激励资金项目") == "A"
     # 去完为空时退回原名，别产出空标签
     assert _short_project("社区") == "社区"
 
@@ -31,9 +31,9 @@ def test_short_project_drops_noise_words():
 def test_fallback_used_when_ocr_empty():
     """OCR 没认到字时，用「项目 + 活动」兜底，而不是无意义的「图片」。"""
     fallback = _fallback_name("B社区保障资金项目", "16-微创投公益行动-第一期")
-    assert fallback == "B社区 16-微创投公益行动-第一期"
+    assert fallback == "B 16-微创投公益行动-第一期"
     assert make_photo_name("", "2026-12-07", fallback=fallback) == (
-        "2026-12-07_B社区 16-微创投公益行动-第一期.jpg"
+        "2026-12-07_B 16-微创投公益行动-第一期.jpg"
     )
 
 

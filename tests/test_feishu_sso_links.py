@@ -18,7 +18,7 @@ def _run(coro):
 
 def test_act_url_with_and_without_login_token():
     plain = _act_url("https://shegong.me", "A社区", "重阳茶话会")
-    assert plain == "https://shegong.me/app/#/project/%E6%83%A0%E6%B0%91/activity/%E9%87%8D%E9%98%B3%E8%8C%B6%E8%AF%9D%E4%BC%9A"
+    assert plain == "https://shegong.me/app/#/project/A%E7%A4%BE%E5%8C%BA/activity/%E9%87%8D%E9%98%B3%E8%8C%B6%E8%AF%9D%E4%BC%9A"
 
     sso = _act_url("https://shegong.me", "A社区", "重阳茶话会", login_token="tk_abc+1")
     assert "?feishu_login=tk_abc%2B1#/project/" in sso

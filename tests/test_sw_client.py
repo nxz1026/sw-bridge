@@ -99,9 +99,9 @@ def test_upload_activity_file_encodes_chinese_name(tmp_path: Path) -> None:
     assert request.method == "POST"
     assert (
         request.url.raw_path.decode()
-        == "/api/projects/%E6%83%A0%E6%B0%91/activities/%E7%AB%AF%E5%8D%88%E6%B4%BB%E5%8A%A8/upload"
+        == "/api/projects/A%E7%A4%BE%E5%8C%BA/activities/%E7%AB%AF%E5%8D%88%E6%B4%BB%E5%8A%A8/upload"
     )
-    assert "%E6%83%A0" in str(request.url)
+    assert "A%E7%A4%BE%E5%8C%BA" in str(request.url)
     assert request.url.path == "/api/projects/A社区/activities/端午活动/upload"
 
 
